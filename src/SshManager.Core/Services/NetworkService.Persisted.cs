@@ -2,7 +2,7 @@ using SshManager.Core.Models;
 
 namespace SshManager.Core.Services;
 
-/// <summary>读取持久化 IPv4 配置（netplan / NetworkManager），并分析 netplan 冲突文件。</summary>
+/// <summary>读取持久化 IPv4 配置（netplan / NetworkManager），并产出 netplan 权威接管计划。</summary>
 public sealed partial class NetworkService
 {
     public async Task<PersistentIpConfig> GetPersistedIpConfigAsync(
@@ -17,7 +17,7 @@ public sealed partial class NetworkService
             netplanEffective = effective;
             if (effective.Source == IpSourceKind.Netplan)
             {
-                var files = await AnalyzeNetplanFilesAsync(iface.Name, env, ct);
+                var plan = await AnalyzeNetplanFilesAsync(iface.Name, env, ct);
                 return new PersistentIpConfig
                 {
                     Source = IpSourceKind.Netplan,
@@ -29,13 +29,11 @@ public sealed partial class NetworkService
                         ? effective.Renderer
                         : (iface.NmManaged && env.NmRunning ? "NetworkManager" : "networkd"),
                     PrimaryFile = NetplanTargetPath(iface.Name),
-                    SourceFiles = files.SourceFiles,
-                    ConflictFiles = files.ConflictFiles,
-                    ConflictNeedsTakeover = files.ConflictNeedsTakeover,
-                    ConflictComplex = files.ConflictComplex,
+                    SourceFiles = plan.SourceFiles,
+                    Takeover = plan,
                     IsAuthoritative = true,
-                    ReadError = files.ReadError.Length > 0
-                        ? files.ReadError
+                    ReadError = plan.ReadError.Length > 0
+                        ? plan.ReadError
                         : (env.NetplanFiles.Count == 0
                             ? "无法列出 netplan 文件（可能需要 sudo）。请点击“读取持久化配置（需要 sudo）”后重试。"
                             : ""),
@@ -172,26 +170,28 @@ public sealed partial class NetworkService
         return NmcliConfig.FromNmcli(connection, uuid, file, method, addrs, gw, dns);
     }
 
-    private sealed class NetplanAnalysis
-    {
-        public List<string> SourceFiles { get; } = new();
-        public List<string> ConflictFiles { get; } = new();
-        public bool ConflictNeedsTakeover { get; set; }
-        public bool ConflictComplex { get; set; }
-        public string ReadError { get; set; } = "";
-    }
-
-    private async Task<NetplanAnalysis> AnalyzeNetplanFilesAsync(
+    /// <summary>
+    /// 分析所有 netplan 文件，产出权威接管计划：
+    /// - 每个定义了该网卡的 /etc/netplan 文件都标记 RemoveFile / StripInterface；
+    /// - 深度合并出该网卡的完整定义（供 99 文件继承与剥离）；
+    /// - 只有真正无法安全接管的情形才记入 Blockers（bond/bridge/vlan 成员、
+    ///   /lib|/run 只读文件、YAML 解析失败）。
+    /// </summary>
+    private async Task<NetplanTakeoverPlan> AnalyzeNetplanFilesAsync(
         string iface, NetworkEnvironment env, CancellationToken ct)
     {
-        var result = new NetplanAnalysis();
+        var plan = new NetplanTakeoverPlan();
         var targetPath = NetplanTargetPath(iface);
+        var definingFiles = new List<(string Path, string Yaml)>();
+
         foreach (var file in env.NetplanFiles)
         {
-            // 自己的 99 文件不参与冲突分析，也不需要读取（可能 600 root）
+            // 自己的 99 文件不参与冲突分析（其中的定义作为继承基底之一参与合并）
             if (file.Equals(targetPath, StringComparison.Ordinal))
             {
-                result.SourceFiles.Add(file);
+                plan.SourceFiles.Add(file);
+                var own = await ReadTextForAnalysisAsync(file, ct);
+                if (own != null) definingFiles.Add((file, own));
                 continue;
             }
 
@@ -199,31 +199,64 @@ public sealed partial class NetworkService
             if (content == null)
             {
                 if (file.StartsWith("/etc/netplan/", StringComparison.Ordinal))
-                    result.ReadError = "部分 netplan 文件无法读取（可能需要 sudo）。";
+                    plan.ReadError = "部分 netplan 文件无法读取（可能需要 sudo）。";
                 else
-                    result.ConflictComplex = true; // /lib、/run 下的文件无法读取，保守拒绝
+                    plan.Blockers.Add($"{file}：位于只读目录且无法读取，无法接管。");
                 continue;
             }
 
-            var analysis = NetplanConfig.AnalyzeFile(file, content, iface);
-            if (analysis.Error.Length > 0) continue;
-            if (!analysis.DefinesInterface) continue;
-            if (!result.SourceFiles.Contains(file)) result.SourceFiles.Add(file);
+            var a = NetplanConfig.AnalyzeFile(file, content, iface);
+            if (a.Error.Length > 0)
+            {
+                plan.Blockers.Add($"{file}：解析失败（{a.Error}），无法接管。");
+                continue;
+            }
+            if (!a.DefinesInterface) continue;
+            if (!plan.SourceFiles.Contains(file)) plan.SourceFiles.Add(file);
+            definingFiles.Add((file, content));
 
+            if (a.IsVirtualDef)
+            {
+                plan.Blockers.Add($"{file}：该网卡本身是 bond/bridge/vlan，请在上层接口配置。");
+                continue;
+            }
+            if (a.IsMember)
+            {
+                plan.Blockers.Add($"{file}：该网卡是 bond/bridge/vlan 的成员，直接修改会破坏聚合。");
+                continue;
+            }
+
+            // ethernets / wifis 下的定义均可接管
             if (!file.StartsWith("/etc/netplan/", StringComparison.Ordinal))
             {
-                result.ConflictComplex = true;
+                plan.Blockers.Add($"{file}：位于 /lib、/run 等只读目录，netplan 无法移除其定义。");
                 continue;
             }
 
-            if (analysis.Complex || !analysis.OnlyThisInterface)
-                result.ConflictComplex = true;
-            else if (!result.ConflictFiles.Contains(file))
-                result.ConflictFiles.Add(file);
+            var isCloudInit = a.IsCloudInit;
+            var removeWhole = a.DeviceCount == 1;
+            plan.Files.Add(new NetplanTakeoverFile
+            {
+                Path = file,
+                Action = removeWhole
+                    ? NetplanTakeoverAction.RemoveFile
+                    : NetplanTakeoverAction.StripInterface,
+                IsCloudInit = isCloudInit,
+                DeviceCount = a.DeviceCount,
+                Yaml = content,
+                Detail = removeWhole
+                    ? $"移除文件（仅定义 {iface}）"
+                    : $"剥离其中的 {iface} 定义（保留其余 {a.DeviceCount - 1} 张网卡）",
+            });
+            if (isCloudInit) plan.DisableCloudInit = true;
         }
 
-        result.ConflictNeedsTakeover = result.ConflictFiles.Count > 0 && !result.ConflictComplex;
-        return result;
+        // 深度合并该网卡的定义（含我们自己的 99 文件，保证继承不丢字段）
+        var merged = NetplanConfig.MergeDeviceConfigs(definingFiles, iface);
+        if (merged != null)
+            plan.MergedYaml = NetplanConfig.SerializeNode(merged);
+
+        return plan;
     }
 
     private async Task<string?> ReadTextForAnalysisAsync(string path, CancellationToken ct)

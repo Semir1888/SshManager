@@ -25,23 +25,3 @@ public partial class IpAddressRowViewModel : ViewModelBase
     [RelayCommand]
     private void Remove() => _parent.RemoveAddress(this);
 }
-
-/// <summary>一行 DNS 服务器。</summary>
-public partial class DnsRowViewModel : ViewModelBase
-{
-    private readonly IpConfigPanelViewModel _parent;
-
-    internal DnsRowViewModel(IpConfigPanelViewModel parent, string server = "")
-    {
-        _parent = parent;
-        _server = server;
-    }
-
-    [ObservableProperty] private string _server;
-    [ObservableProperty] private string _errorText = "";
-
-    partial void OnServerChanged(string value) => _parent.OnFormChanged();
-
-    [RelayCommand]
-    private void Remove() => _parent.RemoveDns(this);
-}

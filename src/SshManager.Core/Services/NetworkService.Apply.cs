@@ -5,12 +5,22 @@ using SshManager.Core.Models;
 
 namespace SshManager.Core.Services;
 
-/// <summary>IPv4 下发、120 秒看门狗、应用校验、提交/回滚。</summary>
+/// <summary>
+/// IPv4 下发、120 秒看门狗、应用校验、提交/回滚。
+/// netplan 走“权威接管”：把目标网卡在所有文件中的定义收敛到单一 99 文件，
+/// 冲突文件备份后移除/剥离，cloud-init 网络配置按官方做法禁用（回滚时还原）。
+/// </summary>
 public sealed partial class NetworkService
 {
     private Action<string>? _applyLog;
 
     private void LogStep(string message) => _applyLog?.Invoke(message);
+
+    /// <summary>cloud-init 网络禁用文件（Ubuntu 官方推荐做法）。</summary>
+    public const string CloudInitDisablePath =
+        "/etc/cloud/cloud.cfg.d/99-disable-network-config.cfg";
+
+    private const string CloudInitDisableContent = "network: {config: disabled}\n";
 
     // ================================================================ 计划
 
@@ -19,7 +29,6 @@ public sealed partial class NetworkService
         IpConfig cfg,
         PersistentIpConfig persisted,
         NetworkEnvironment env,
-        bool allowTakeover,
         CancellationToken ct = default)
     {
         var ifaceName = CleanIfaceName(iface.Name);
@@ -37,6 +46,9 @@ public sealed partial class NetworkService
         string target;
         string renderer = "";
         var takeoverFiles = new List<string>();
+        var takeoverDetails = new List<NetplanTakeoverFile>();
+        var takeoverSummary = new List<string>();
+        var disableCloudInit = false;
 
         var netplanUsable = env.NetplanInstalled;
         var netplanDefines = persisted.Source == IpSourceKind.Netplan && persisted.IsAuthoritative;
@@ -72,25 +84,45 @@ public sealed partial class NetworkService
             "nm" => persisted.NmUuid,
             _ => "",
         };
+
+        string preview = "";
         if (backend == "netplan")
         {
             renderer = persisted.Renderer.Length > 0
                 ? persisted.Renderer
                 : (iface.NmManaged && env.NmRunning ? "NetworkManager" : "networkd");
 
-            if (persisted.ConflictComplex)
-                errors.Add("检测到无法安全接管的 netplan 配置（其他文件也定义了该网卡，或包含复杂结构）。请先在服务器上合并配置。");
-            else if (persisted.ConflictNeedsTakeover)
+            var plan = persisted.Takeover;
+            if (plan != null)
             {
-                takeoverFiles.AddRange(persisted.ConflictFiles);
-                if (!allowTakeover)
-                    warnings.Add("其他 netplan 文件也定义了该网卡：需要勾选“允许接管”后才会应用。");
-                else
-                    warnings.Add("将备份并移除以下文件中的该网卡配置，由 99-sshmanager 文件接管：" +
-                                 string.Join("、", persisted.ConflictFiles));
+                // 只有真正危险的结构才拒绝（bond/bridge/vlan 成员、只读目录、解析失败）
+                foreach (var blocker in plan.Blockers)
+                    errors.Add(blocker);
+
+                if (plan.NeedTakeover)
+                {
+                    foreach (var f in plan.AffectedFiles)
+                    {
+                        takeoverFiles.Add(f.Path);
+                        takeoverDetails.Add(f);
+                        takeoverSummary.Add($"{f.Path}：{f.Detail}");
+                    }
+                    warnings.Add(
+                        "接管后该网卡的全部配置收敛到 " + target + "（其余字段原样继承，回滚时自动还原上述文件）。");
+                }
+                if (plan.DisableCloudInit && env.CloudInitPresent)
+                {
+                    disableCloudInit = true;
+                    takeoverSummary.Add(
+                        CloudInitDisablePath + "：写入 network: {config: disabled}，" +
+                        "防止 cloud-init 重启时重建网络配置（Ubuntu 官方做法）");
+                }
             }
-            if (env.CloudInitPresent)
-                warnings.Add("检测到 cloud-init：若其网络配置在重启时重建，可能覆盖本次修改；接管后如仍被重建，请手工禁用 cloud-init 网络配置。");
+
+            preview = NetplanConfig.BuildTakeoverYaml(
+                cfg, renderer, ifaceName,
+                NetplanConfig.ParseDeviceNode(persisted.Takeover?.MergedYaml),
+                iface.IsWifi);
         }
         if (backend == "nm" && target.Length == 0)
             errors.Add("未找到 NetworkManager 连接 UUID。");
@@ -98,13 +130,10 @@ public sealed partial class NetworkService
         if (iface.HasMultipleDefaultRoutes)
             warnings.Add("该网卡当前存在多条默认路由；本次只会写入一个默认网关。");
 
-        var preview = backend switch
+        if (backend == "nm")
         {
-            "netplan" => BuildNetplanYaml(cfg, renderer),
-            "nm" when target.Length > 0 =>
-                NmcliConfig.BuildModifyCommand(target, cfg) + "\n" + NmcliConfig.BuildUpCommand(target),
-            _ => "",
-        };
+            preview = NmcliConfig.BuildModifyCommand(target, cfg) + "\n" + NmcliConfig.BuildUpCommand(target);
+        }
 
         return Task.FromResult(new IpApplyPlan
         {
@@ -115,6 +144,9 @@ public sealed partial class NetworkService
             BackupRoot = RollbackProtocol.StateDir,
             NeedTakeover = takeoverFiles.Count > 0,
             TakeoverFiles = takeoverFiles,
+            TakeoverDetails = takeoverDetails,
+            TakeoverSummary = takeoverSummary,
+            DisableCloudInit = disableCloudInit,
             Warnings = warnings,
             Errors = errors,
             SshIpRemoved = sshRemoved,
@@ -145,7 +177,12 @@ public sealed partial class NetworkService
         LogStep("=== 应用网络配置 ===");
         LogStep($"后端：{plan.Backend}；目标：{plan.Target}；renderer：{plan.Renderer}");
         if (plan.NeedTakeover)
+        {
             LogStep("接管 netplan 文件：" + string.Join("、", plan.TakeoverFiles));
+            foreach (var line in plan.TakeoverSummary) LogStep("  · " + line);
+        }
+        if (plan.DisableCloudInit)
+            LogStep("将禁用 cloud-init 网络配置（" + CloudInitDisablePath + "）");
         foreach (var w in plan.Warnings) LogStep("⚠ " + w);
 
         if (plan.Errors.Count > 0)
@@ -185,7 +222,7 @@ public sealed partial class NetworkService
                 SessionLost = true,
                 Token = token,
                 Target = plan.Target,
-                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到网络页处理。",
+                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到系统设置-网络页处理。",
             };
         }
         catch (Exception ex)
@@ -228,13 +265,13 @@ public sealed partial class NetworkService
             $"if [ -f {Q(target)} ]; then cp -a -- {Q(target)} {Q(backup + "/target.yaml")}; fi");
         if (bkTarget != null) return Fail(token, plan.Target, bkTarget);
 
-        // 接管冲突文件：先全部备份并写 map；pending/current 写好后再移除原文件，
+        // 接管冲突文件：先全部备份并写 map；pending/current 写好后再执行接管动作，
         // 保证任何失败都有可执行的回滚状态。
-        LogStep($"--- 备份冲突文件（{plan.TakeoverFiles.Count} 个） ---");
+        LogStep($"--- 备份冲突文件（{plan.TakeoverDetails.Count} 个） ---");
         var mapLines = new List<string>();
-        for (var i = 0; i < plan.TakeoverFiles.Count; i++)
+        for (var i = 0; i < plan.TakeoverDetails.Count; i++)
         {
-            var file = plan.TakeoverFiles[i];
+            var file = plan.TakeoverDetails[i].Path;
             var saved = $"{i:00}-{Path.GetFileName(file)}";
             var cp = await SafeSudoAsync(sudoRun,
                 $"cp -a -- {Q(file)} {Q(backup + "/disabled/" + saved)}");
@@ -255,17 +292,37 @@ public sealed partial class NetworkService
             if (im != null) return await RollbackAndFail(sudoRun, token, plan.Target, im, ct);
         }
 
-        // pending env/json + current（必须在移除冲突文件之前写好）
+        // cloud-init：备份已存在的禁用文件（回滚时不删用户自己的配置）
+        var disableCloudInit = plan.DisableCloudInit;
+        if (disableCloudInit)
+        {
+            LogStep("--- 检查 cloud-init 网络配置状态 ---");
+            var pre = await SafeSudoAsync(sudoRun,
+                $"if [ -f {Q(CloudInitDisablePath)} ]; then " +
+                $"cp -a -- {Q(CloudInitDisablePath)} {Q(backup + "/cloudinit-disable.cfg")} && " +
+                $"touch {Q(backup + "/cloudinit-preexisting")}; fi");
+            if (pre != null)
+                return await RollbackAndFail(sudoRun, token, plan.Target,
+                    "备份 cloud-init 配置失败：" + pre, ct);
+        }
+
+        // pending env/json + current（必须在任何破坏性操作之前写好）
         LogStep("--- 写入 pending/current 状态 ---");
         var envVars = new Dictionary<string, string>
         {
             ["BACKEND"] = "netplan",
             ["TARGET_FILE"] = target,
             ["BACKUP_DIR"] = backup,
+            ["CLOUDINIT_CFG"] = disableCloudInit ? CloudInitDisablePath : "",
         };
         var meta = new RollbackProtocol.PendingMeta(
             token, iface.Name, "netplan", target, deadline,
-            cfg.UseDhcp ? "DHCP" : $"{cfg.Addresses.Count} 个静态地址");
+            cfg.Mode switch
+            {
+                IpMode.Dhcp => "DHCP",
+                IpMode.Disabled => "禁用 IPv4",
+                _ => $"{cfg.Addresses.Count} 个静态地址",
+            });
         var stateErr = await WritePendingStateAsync(
             token, envVars, meta, sudoRun, ct);
         if (stateErr != null) return await RollbackAndFail(sudoRun, token, plan.Target, stateErr, ct);
@@ -276,16 +333,47 @@ public sealed partial class NetworkService
         if (start != null)
             return await RollbackAndFail(sudoRun, token, plan.Target, "启动回滚看门狗失败：" + start, ct);
 
-        if (plan.TakeoverFiles.Count > 0) LogStep("--- 移除冲突文件 ---");
-        foreach (var file in plan.TakeoverFiles)
+        // ---- 执行接管：整体移除 / 原位剥离 ----
+        LogStep("--- 执行接管（移除/剥离冲突定义） ---");
+        for (var i = 0; i < plan.TakeoverDetails.Count; i++)
         {
-            var rm = await SafeSudoAsync(sudoRun, $"rm -f -- {Q(file)}");
-            if (rm != null) return await RollbackAndFail(sudoRun, token, plan.Target, "移除冲突文件失败：" + rm, ct);
+            var f = plan.TakeoverDetails[i];
+            var removeWhole = f.Action == NetplanTakeoverAction.RemoveFile;
+            if (!removeWhole && f.Action == NetplanTakeoverAction.StripInterface)
+            {
+                // 多网卡文件：只剥离目标网卡，其余网卡定义原样保留
+                var (newYaml, removeAll, stripErr) = NetplanConfig.StripInterface(f.Yaml, plan.Iface);
+                if (stripErr != null)
+                    return await RollbackAndFail(sudoRun, token, plan.Target, stripErr, ct);
+                removeWhole = removeAll;
+                if (!removeWhole)
+                {
+                    var stripTmp = $"/tmp/sshmanager-strip-{token}-{i}.yaml";
+                    var sw = await _s.WriteFileBytesAsync(stripTmp,
+                        Encoding.UTF8.GetBytes(newYaml ?? ""), ct);
+                    if (sw.Status != WriteStatus.Ok)
+                        return await RollbackAndFail(sudoRun, token, plan.Target,
+                            "写入剥离临时文件失败：" + sw.Describe(), ct);
+                    var inst = await SafeSudoAsync(sudoRun,
+                        $"install -m 600 -- {Q(stripTmp)} {Q(f.Path)}");
+                    await TryRemoveTempAsync(stripTmp, ct);
+                    if (inst != null)
+                        return await RollbackAndFail(sudoRun, token, plan.Target,
+                            "剥离冲突文件失败：" + inst, ct);
+                    LogStep($"  已剥离 {f.Path} 中的 {plan.Iface} 定义");
+                }
+            }
+            if (removeWhole)
+            {
+                var rm = await SafeSudoAsync(sudoRun, $"rm -f -- {Q(f.Path)}");
+                if (rm != null)
+                    return await RollbackAndFail(sudoRun, token, plan.Target, "移除冲突文件失败：" + rm, ct);
+                LogStep($"  已移除 {f.Path}");
+            }
         }
 
-        // 写候选 YAML + generate 预校验
-        LogStep("--- 写入候选 YAML 并 netplan generate ---");
-        var yaml = BuildNetplanYaml(cfg with { Iface = plan.Iface }, plan.Renderer);
+        LogStep("--- 写入权威 YAML 并 netplan generate ---");
+        var yaml = BuildTargetYaml(plan, cfg, iface);
         var yamlTmp = $"/tmp/sshmanager-netplan-{token}.yaml";
         var yw = await _s.WriteFileBytesAsync(yamlTmp, Encoding.UTF8.GetBytes(yaml), ct);
         if (yw.Status != WriteStatus.Ok)
@@ -296,7 +384,25 @@ public sealed partial class NetworkService
         if (install != null)
             return await RollbackAndFail(sudoRun, token, plan.Target, "配置校验失败：" + install, ct);
 
-        // 应用前校验合并后的有效配置，提前发现其他 netplan 文件残留的旧地址/DNS/路由
+        // cloud-init 禁用文件（在 netplan generate 成功后写入）
+        if (disableCloudInit)
+        {
+            LogStep("--- 写入 cloud-init 网络禁用配置 ---");
+            var ciTmp = $"/tmp/sshmanager-cloudinit-{token}.cfg";
+            var cw = await _s.WriteFileBytesAsync(ciTmp, Encoding.UTF8.GetBytes(CloudInitDisableContent), ct);
+            if (cw.Status != WriteStatus.Ok)
+                return await RollbackAndFail(sudoRun, token, plan.Target,
+                    "写入 cloud-init 禁用配置失败：" + cw.Describe(), ct);
+            var ci = await SafeSudoAsync(sudoRun,
+                $"mkdir -p {Q("/etc/cloud/cloud.cfg.d")} && " +
+                $"install -m 644 -- {Q(ciTmp)} {Q(CloudInitDisablePath)}");
+            await TryRemoveTempAsync(ciTmp, ct);
+            if (ci != null)
+                return await RollbackAndFail(sudoRun, token, plan.Target,
+                    "安装 cloud-init 禁用配置失败：" + ci, ct);
+        }
+
+        // 应用前校验合并后的有效配置，提前发现残留的旧地址/DNS/路由
         LogStep("--- 预应用有效配置校验 ---");
         var effectiveYaml = await ReadNetplanTextAsync(ct);
         if (!string.IsNullOrWhiteSpace(effectiveYaml))
@@ -352,7 +458,7 @@ public sealed partial class NetworkService
                 SessionLost = true,
                 Token = token,
                 Target = target,
-                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到网络页处理。",
+                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到系统设置-网络页处理。",
             };
         }
         if (!ok)
@@ -367,7 +473,7 @@ public sealed partial class NetworkService
                 Pending = true,
                 Token = token,
                 Target = target,
-                Message = "已应用，但新配置不包含当前 SSH 地址。120 秒后会自动回滚；如已确认新地址可连通，请在网络页点“保留新配置”。",
+                Message = "已应用，但新配置不包含当前 SSH 地址。120 秒后会自动回滚；如已确认新地址可连通，请点“保留新配置”。",
             };
         }
 
@@ -394,6 +500,16 @@ public sealed partial class NetworkService
             Target = target,
             Message = "已应用并校验通过，持久化配置已写入；自动回滚已取消。",
         };
+    }
+
+    /// <summary>生成目标 99 文件内容：优先复用计划预览（含继承字段），失败时退回纯表单渲染。</summary>
+    private static string BuildTargetYaml(IpApplyPlan plan, IpConfig cfg, NetInterface iface)
+    {
+        if (plan.Preview.Length > 0)
+            return plan.Preview;
+        return NetplanConfig.BuildTakeoverYaml(
+            cfg with { Iface = plan.Iface }, plan.Renderer, plan.Iface,
+            inherited: null, isWifi: iface.IsWifi);
     }
 
     private async Task<IpApplyResult> ApplyNmAsync(
@@ -436,10 +552,16 @@ public sealed partial class NetworkService
             ["OLD_DNS"] = oldDns,
             ["OLD_IGNORE_DNS"] = oldIgnore.Length > 0 ? oldIgnore : "no",
             ["OLD_ROUTES"] = oldRoutes,
+            ["CLOUDINIT_CFG"] = "",
         };
         var meta = new RollbackProtocol.PendingMeta(
             token, iface.Name, "nm", id, deadline,
-            cfg.UseDhcp ? "DHCP" : $"{cfg.Addresses.Count} 个静态地址");
+            cfg.Mode switch
+            {
+                IpMode.Dhcp => "DHCP",
+                IpMode.Disabled => "禁用 IPv4",
+                _ => $"{cfg.Addresses.Count} 个静态地址",
+            });
         var stateErr = await WritePendingStateAsync(token, envVars, meta, sudoRun, ct);
         if (stateErr != null) return await RollbackAndFail(sudoRun, token, plan.Target, stateErr, ct);
 
@@ -467,7 +589,7 @@ public sealed partial class NetworkService
                 SessionLost = true,
                 Token = token,
                 Target = plan.Target,
-                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到网络页处理。",
+                Message = "SSH 连接已断开。120 秒内未确认将自动回滚；请重连后到系统设置-网络页处理。",
             };
         }
         if (!ok)
@@ -482,7 +604,7 @@ public sealed partial class NetworkService
                 Pending = true,
                 Token = token,
                 Target = plan.Target,
-                Message = "已应用，但新配置不包含当前 SSH 地址。120 秒后会自动回滚；如已确认新地址可连通，请在网络页点“保留新配置”。",
+                Message = "已应用，但新配置不包含当前 SSH 地址。120 秒后会自动回滚；如已确认新地址可连通，请点“保留新配置”。",
             };
         }
 
@@ -587,7 +709,7 @@ public sealed partial class NetworkService
         }
 
         var parsed = NetplanConfig.ParseEffective(effective, iface);
-        LogStep($"有效配置：地址=[{string.Join(", ", parsed.Addresses)}] 网关={parsed.Gateway} DNS=[{string.Join(", ", parsed.Dns)}] renderer={parsed.Renderer}");
+        LogStep($"有效配置：模式={parsed.Mode} 地址=[{string.Join(", ", parsed.Addresses)}] 网关={parsed.Gateway} DNS=[{string.Join(", ", parsed.Dns)}] renderer={parsed.Renderer}");
         var match = NetplanConfig.EffectiveMatches(effective, iface, cfg with { Iface = iface });
         if (match.Ok) LogStep("有效配置校验通过。");
         else LogStep("有效配置校验失败：" + match.Error);
@@ -597,9 +719,14 @@ public sealed partial class NetworkService
     private async Task<(bool Ok, string Error)> VerifyRuntimeAsync(
         string iface, IpConfig cfg, CancellationToken ct)
     {
-        var timeoutSeconds = cfg.UseDhcp ? 45 : 25;
+        var timeoutSeconds = cfg.Mode switch
+        {
+            IpMode.Dhcp => 45,
+            IpMode.Disabled => 20,
+            _ => 25,
+        };
         var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
-        var last = "尚未检测到地址。";
+        var last = "尚未检测到变化。";
 
         while (DateTime.UtcNow < deadline)
         {
@@ -609,7 +736,17 @@ public sealed partial class NetworkService
                 $"LC_ALL=C ip -j addr show dev {Q(iface)}",
                 TimeSpan.FromSeconds(15), ct)).Output;
             var got = ParseIpv4Json(addrJson);
-            if (cfg.UseDhcp)
+
+            if (cfg.Mode == IpMode.Disabled)
+            {
+                if (got.Count == 0)
+                {
+                    LogStep("运行时校验通过（IPv4 已禁用）。");
+                    return (true, "");
+                }
+                last = $"IPv4 应已禁用，但仍检测到地址：{string.Join(", ", got)}。";
+            }
+            else if (cfg.UseDhcp)
             {
                 if (got.Count > 0)
                 {
@@ -847,6 +984,10 @@ public sealed partial class NetworkService
 
         await AddCmd("系统", "id; hostname; cat /etc/os-release 2>/dev/null | head -4; netplan --version 2>&1");
         await AddCmd("netplan 文件", "ls -l /etc/netplan 2>&1");
+        await AddCmd("cloud-init",
+            "ls -l /etc/cloud/cloud.cfg.d/ 2>/dev/null; " +
+            $"cat {Q(CloudInitDisablePath)} 2>/dev/null; echo; " +
+            "test -d /etc/cloud && echo cloud-init-installed", sudo: true);
         await AddCmd("ip addr", $"LC_ALL=C ip -j addr show dev {Q(ifaceName)} 2>&1");
         await AddCmd("默认路由", "LC_ALL=C ip -j route show default 2>&1");
         await AddCmd("NM 设备", "LC_ALL=C nmcli -t -f DEVICE,STATE,CONNECTION device status 2>&1");

@@ -1,0 +1,133 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SshManager.App.ViewModels"
+             x:Class="SshManager.App.Views.HostView"
+             x:DataType="vm:HostViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.nlbl">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg2}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox.nfield">
+      <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Height" Value="32"/>
+    </Style>
+    <Style Selector="TextBlock.cardh">
+      <Setter Property="FontSize" Value="14.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.nact">
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Padding" Value="14,3"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <Border DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <TextBlock Classes="cardh" Text="主机管理"/>
+        <TextBlock Grid.Column="1" Text="{Binding TimeStatus}" Classes="t-dim"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding TimeStatus}"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <ProgressBar Classes="slim" Width="16" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                       VerticalAlignment="Center"/>
+          <Button Classes="ghost nact" Command="{Binding ReloadCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Path Classes="icon c-dim" Data="{StaticResource IcRefresh}" Width="14" Height="14"
+                    VerticalAlignment="Center"/>
+              <TextBlock Text="刷新" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Margin="0,14,0,0">
+      <StackPanel Spacing="12">
+
+        <!-- ══════════ 主机名 ══════════ -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Path Classes="icon c-info" Data="{StaticResource IcServer}"/>
+                <TextBlock Classes="cardh" Text="主机名"/>
+              </StackPanel>
+              <TextBlock Grid.Column="1" Text="{Binding HostnameStatus}" Classes="t-dim"
+                         VerticalAlignment="Center"/>
+            </Grid>
+            <Grid ColumnDefinitions="76,240,28,*,Auto" ColumnSpacing="10">
+              <TextBlock Classes="nlbl" Text="当前主机名"/>
+              <TextBox Grid.Column="1" Classes="nfield" Text="{Binding Hostname}" IsReadOnly="True"
+                       ToolTip.Tip="{Binding Hostname}"/>
+              <TextBox Grid.Column="3" Classes="nfield" Text="{Binding HostnameInput}"
+                       Watermark="输入新主机名（如 edge-01）"/>
+              <Button Grid.Column="4" Classes="primary nact" Command="{Binding SetHostnameCommand}"
+                      Content="设置"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <!-- ══════════ 时间 / 时区 / NTP ══════════ -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Path Classes="icon c-acc" Data="{StaticResource IcClock}"/>
+                <TextBlock Classes="cardh" Text="时间与时区"/>
+                <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding NtpActive}">
+                  <TextBlock Text="NTP" FontSize="10.5" Foreground="{DynamicResource C_Acc}"/>
+                </Border>
+              </StackPanel>
+            </Grid>
+
+            <Border IsVisible="{Binding !TimedateAvailable}" Classes="card sub" Padding="12,8">
+              <TextBlock Classes="t-dim" TextWrapping="Wrap"
+                         Text="服务器没有 timedatectl（非 systemd 或极老系统），无法管理时间与时区。"/>
+            </Border>
+
+            <Grid IsVisible="{Binding TimedateAvailable}" RowDefinitions="Auto,Auto,Auto">
+              <!-- 当前状态 -->
+              <Grid Grid.Row="0" ColumnDefinitions="76,Auto,*,Auto" ColumnSpacing="10">
+                <TextBlock Classes="nlbl" Text="系统时间"/>
+                <TextBlock Grid.Column="1" Text="{Binding LocalTime}" FontSize="12.5"
+                           VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"/>
+                <TextBlock Grid.Column="3" Classes="t-dim" FontSize="11.5" VerticalAlignment="Center">
+                  <Run Text="时区 "/><Run Text="{Binding Timezone}" Foreground="{DynamicResource C_Fg}"/>
+                  <Run Text=" · NTP "/><Run Text="{Binding NtpText}" Foreground="{DynamicResource C_Fg}"/>
+                  <Run Text=" · "/><Run Text="{Binding SyncText}" Foreground="{DynamicResource C_Fg}"/>
+                </TextBlock>
+              </Grid>
+
+              <!-- 修改时区 -->
+              <Border Grid.Row="1" Classes="card sub" Padding="12,10" Margin="0,12,0,0">
+                <Grid ColumnDefinitions="76,240,Auto,*,Auto" ColumnSpacing="10">
+                  <TextBlock Classes="nlbl" Text="修改时区"/>
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding Timezones}"
+                            SelectedItem="{Binding SelectedTimezone}" Height="32" MinWidth="220"
+                            ToolTip.Tip="输入关键字（如 Shanghai）可快速过滤"/>
+                  <Button Grid.Column="2" Classes="primary nact" Command="{Binding ApplyTimezoneCommand}"
+                          IsEnabled="{Binding !IsBusy}" Content="应用时区"/>
+                  <Button Grid.Column="4" Classes="ghost nact" Command="{Binding ToggleNtpCommand}"
+                          IsEnabled="{Binding !IsBusy}" Content="{Binding NtpActionText}"
+                          ToolTip.Tip="开启/关闭网络时间同步（timedatectl set-ntp）"/>
+                </Grid>
+              </Border>
+
+              <TextBlock Grid.Row="2" Classes="t-dim" FontSize="11" Margin="2,8,0,0" TextWrapping="Wrap"
+                         Text="时区与 NTP 通过 systemd 的 timedatectl 修改，立即生效并持久化。修改时区不会改变 UTC 时间本身。"/>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

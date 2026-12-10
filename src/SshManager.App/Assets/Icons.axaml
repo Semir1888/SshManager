@@ -61,4 +61,5 @@
   <x:String x:Key="PathImage">M4 5h16v14H4z M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z M4 16l5-4 3 2.5 3.5-3L20 15</x:String>
   <x:String x:Key="PathArchive">M6 3h12v18H6z M12 3v6 M12 12h.01 M12 15.5h.01</x:String>
   <x:String x:Key="PathBolt">M13 2L4.5 13.5H11L9.5 22 19 10h-6.5L13 2z</x:String>
+  <StreamGeometry x:Key="IcUser">M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M4.5 20c.8-3.4 3.9-5.5 7.5-5.5s6.7 2.1 7.5 5.5</StreamGeometry>
 </ResourceDictionary>

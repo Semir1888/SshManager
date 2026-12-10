@@ -17,7 +17,8 @@ dotnet run --project src/SshManager.App
 # 发布单文件（目标机需 .NET 8）：见 README.md
 ```
 
-- 目标框架 `net8.0`；当前机器 SDK 9.x 可正常构建。
+- 目标框架 `net8.0`；当前机器 SDK 10.0.405（VS Code C# Dev Kit 11.12 要求 10.0.400+，见下方构建坑）。
+- **VS Code 内构建/调试/发布需要 .NET SDK 10.0.400+**：C# Dev Kit 11.12 通过环境变量 `CustomAfterMicrosoftCommonTargets` 向任务注入 `Microsoft.NET.ProjectData.targets`，其任务 DLL 按 .NET 10 编译；SDK 9 的 MSBuild 会报 `MSB4062 / System.Runtime 10.0.0.0`。升级 SDK 10 即可，不要用 `global.json` 把仓库固定回 SDK 9。
 - 配置目录：`%APPDATA%/SshManager/`（`profiles.json`、`ui.json`、`error.log`）。**密码永不落盘**，sudo 密码仅保存在 `SshSession.SudoPassword` 内存中。
 - **构建坑**：若应用正在 VS Code 调试器（`vsdbg-ui.exe` / `.NET Host`）中运行，`bin/Debug` 的 DLL 被锁定，`dotnet build` 会失败。先停止调试；或用隔离输出验证：
   ```bash

@@ -1,0 +1,154 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SshManager.App.ViewModels"
+             x:Class="SshManager.App.Views.FirewallView"
+             x:DataType="vm:FirewallViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.nlbl">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg2}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBox.nfield">
+      <Setter Property="FontFamily" Value="{StaticResource MonoFont}"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Height" Value="32"/>
+    </Style>
+    <Style Selector="TextBlock.cardh">
+      <Setter Property="FontSize" Value="14.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.nact">
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Padding" Value="14,3"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- ══════════ 标题行 ══════════ -->
+    <Border DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+          <Path Classes="icon c-danger" Data="{StaticResource IcShield}" Width="16" Height="16"
+                VerticalAlignment="Center"/>
+          <TextBlock Classes="cardh" Text="防火墙（UFW）" VerticalAlignment="Center"/>
+          <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding UfwActive}">
+            <TextBlock Text="已启用" FontSize="11" Foreground="{DynamicResource C_Acc}"/>
+          </Border>
+          <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding !UfwActive}">
+            <TextBlock Text="未启用" FontSize="11" Classes="t-dim"/>
+          </Border>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding UfwStatus}" Classes="t-dim"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding UfwStatus}"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <ProgressBar Classes="slim" Width="16" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                       VerticalAlignment="Center"/>
+          <Button Classes="ghost nact" Command="{Binding ToggleUfwCommand}"
+                  IsEnabled="{Binding !UfwBusy}" Content="{Binding UfwToggleText}"/>
+          <Button Classes="ghost nact" Command="{Binding RefreshCommand}"
+                  ToolTip.Tip="重新读取防火墙状态">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Path Classes="icon c-dim" Data="{StaticResource IcRefresh}" Width="14" Height="14"
+                    VerticalAlignment="Center"/>
+              <TextBlock Text="刷新" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Margin="0,14,0,0">
+      <StackPanel Spacing="12">
+
+        <Border IsVisible="{Binding !UfwInstalled}" Classes="card sub" Padding="12,8">
+          <TextBlock Classes="t-dim" TextWrapping="Wrap"
+                     Text="服务器未安装 ufw。可在终端执行 sudo apt install ufw 安装后刷新本页。"/>
+        </Border>
+
+        <Grid IsVisible="{Binding UfwInstalled}" RowDefinitions="Auto,Auto,Auto,Auto">
+          <!-- 默认策略 -->
+          <Grid Grid.Row="0" ColumnDefinitions="96,110,Auto,*,Auto" ColumnSpacing="10">
+            <TextBlock Classes="nlbl" Text="默认入站策略"/>
+            <ComboBox Grid.Column="1" ItemsSource="{Binding DefaultInChoices}"
+                      SelectedItem="{Binding DefaultIncomingChoice}" Height="30"/>
+            <Button Grid.Column="2" Classes="ghost nact" Command="{Binding ApplyUfwDefaultCommand}"
+                    IsEnabled="{Binding !UfwBusy}" Content="设置"/>
+            <TextBlock Grid.Column="4" Classes="t-dim" FontSize="11" VerticalAlignment="Center"
+                       HorizontalAlignment="Right">
+              <Run Text="当前：入站 "/><Run Text="{Binding UfwIncoming}" Foreground="{DynamicResource C_Fg}"/>
+              <Run Text=" · 出站 "/><Run Text="{Binding UfwOutgoing}" Foreground="{DynamicResource C_Fg}"/>
+            </TextBlock>
+          </Grid>
+
+          <!-- 添加规则 -->
+          <Border Grid.Row="1" Classes="card sub" Padding="12,10" Margin="0,12,0,0">
+            <Grid ColumnDefinitions="76,100,130,100,*,Auto" ColumnSpacing="10">
+              <TextBlock Classes="nlbl" Text="添加规则"/>
+              <ComboBox Grid.Column="1" ItemsSource="{Binding ActionChoices}"
+                        SelectedItem="{Binding AddAction}" Height="30"
+                        ToolTip.Tip="允许 / 拒绝 / 限制（限速放行）"/>
+              <TextBox Grid.Column="2" Classes="nfield" Text="{Binding AddPort}"
+                       Watermark="端口 / 范围"
+                       ToolTip.Tip="如 22、8080、8000:8010，留空 = 任意端口"/>
+              <ComboBox Grid.Column="3" ItemsSource="{Binding ProtoChoices}"
+                        SelectedItem="{Binding AddProto}" Height="30"/>
+              <TextBox Grid.Column="4" Classes="nfield" Text="{Binding AddFrom}"
+                       Watermark="来源 IP / 网段（可选）"
+                       ToolTip.Tip="如 192.168.1.0/24；留空 = 任意来源"/>
+              <Button Grid.Column="5" Classes="primary nact" Command="{Binding AddUfwRuleCommand}"
+                      IsEnabled="{Binding !UfwBusy}" Content="添加"/>
+            </Grid>
+          </Border>
+
+          <!-- 规则表 -->
+          <Border Grid.Row="2" Classes="card sub" Padding="0" Margin="0,12,0,0"
+                  MaxHeight="420" IsVisible="{Binding UfwActive}">
+            <ScrollViewer>
+              <ItemsControl ItemsSource="{Binding UfwRules}" Margin="6,4">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:UfwRuleItemViewModel">
+                    <Border Padding="10,6" BorderBrush="{DynamicResource C_Border}"
+                            BorderThickness="0,0,0,1">
+                      <Grid ColumnDefinitions="50,90,*,230,Auto" ColumnSpacing="10">
+                        <TextBlock Text="{Binding Num}" Classes="t-dim" FontSize="12"
+                                   VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Action}" FontSize="12"
+                                   VerticalAlignment="Center" FontWeight="SemiBold"
+                                   Foreground="{Binding ActionBrush}"/>
+                        <TextBlock Grid.Column="2" Text="{Binding To}" FontSize="12"
+                                   VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding To}"/>
+                        <TextBlock Grid.Column="3" Text="{Binding From}" Classes="t-dim"
+                                   FontSize="12" VerticalAlignment="Center"
+                                   FontFamily="{StaticResource MonoFont}"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding From}"/>
+                        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6">
+                          <Button Classes="ghost" Height="26" Padding="12,3"
+                                  FontSize="12" Command="{Binding EditCommand}"
+                                  ToolTip.Tip="修改这条规则（删除原规则并按新配置添加）" Content="修改"/>
+                          <Button Classes="ghost" Height="26" Padding="12,3"
+                                  FontSize="12" Command="{Binding DeleteCommand}"
+                                  ToolTip.Tip="删除这条规则" Content="删除"/>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
+          <TextBlock Grid.Row="3" Classes="t-dim" FontSize="11" Margin="2,6,0,0"
+                     TextWrapping="Wrap"
+                     IsVisible="{Binding !UfwActive}"
+                     Text="防火墙未启用，规则不生效。启用前请确认已放行 SSH（22 端口），避免失联。"/>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

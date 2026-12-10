@@ -1,0 +1,47 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="SshManager.App.Views.AddUserDialog"
+        Title="创建用户" Width="460" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource C_Bg}">
+
+  <StackPanel Margin="18" Spacing="12">
+    <StackPanel Spacing="4">
+      <TextBlock Classes="t-title" Text="创建用户" FontSize="17"/>
+      <TextBlock Classes="t-dim" FontSize="11.5" TextWrapping="Wrap"
+                 Text="创建后立即设置初始密码；密码经加密通道传输，不会出现在命令行与日志中。"/>
+    </StackPanel>
+
+    <Grid ColumnDefinitions="96,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="10">
+      <TextBlock Text="用户名" VerticalAlignment="Center" FontSize="12.5" Foreground="{DynamicResource C_Fg2}"/>
+      <TextBox Grid.Column="1" x:Name="NameBox" Height="32" Watermark="小写字母开头，如 deploy"
+               ToolTip.Tip="小写字母/下划线开头，可含小写字母、数字、中划线，最长 32 字符"/>
+
+      <TextBlock Grid.Row="1" Text="初始密码" VerticalAlignment="Center" FontSize="12.5"
+                 Foreground="{DynamicResource C_Fg2}"/>
+      <TextBox Grid.Row="1" Grid.Column="1" x:Name="PwBox" Height="32" PasswordChar="●"
+               Watermark="至少 6 个字符"/>
+
+      <TextBlock Grid.Row="2" Text="确认密码" VerticalAlignment="Center" FontSize="12.5"
+                 Foreground="{DynamicResource C_Fg2}"/>
+      <TextBox Grid.Row="2" Grid.Column="1" x:Name="Pw2Box" Height="32" PasswordChar="●"/>
+
+      <TextBlock Grid.Row="3" Text="权限" VerticalAlignment="Top" FontSize="12.5"
+                 Foreground="{DynamicResource C_Fg2}"/>
+      <StackPanel Grid.Row="3" Grid.Column="1" Spacing="7" Margin="0,4,0,0">
+        <CheckBox x:Name="SudoBox" Content="加入 sudo 组（管理员权限）" FontSize="12.5"/>
+        <CheckBox x:Name="HomeBox" Content="创建家目录（/home/&lt;用户名&gt;）" FontSize="12.5" IsChecked="True"/>
+      </StackPanel>
+    </Grid>
+
+    <TextBlock x:Name="ErrorText" FontSize="11.5" Foreground="{DynamicResource C_Danger}"
+               TextWrapping="Wrap"/>
+
+    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10" Margin="0,4,0,0">
+      <TextBlock Classes="t-dim" FontSize="11" VerticalAlignment="Center" TextWrapping="Wrap"
+                 Text="默认 shell 为 /bin/bash"/>
+      <Button Grid.Column="1" Classes="ghost" Content="取消" MinWidth="84" Click="OnCancel"/>
+      <Button Grid.Column="2" Classes="primary" Content="创建用户" MinWidth="100" Click="OnOk"/>
+    </Grid>
+  </StackPanel>
+</Window>

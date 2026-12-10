@@ -50,7 +50,7 @@ public partial class MainWindowViewModel : ViewModelBase
     [ObservableProperty] private bool _isTabApps;
     [ObservableProperty] private bool _isTabDocker;
     [ObservableProperty] private bool _isTabCompose;
-    [ObservableProperty] private bool _isTabNetwork;
+    [ObservableProperty] private bool _isTabSystem;
     [ObservableProperty] private bool _isTabConsole;
 
     public OverviewViewModel? OverviewVm { get; private set; }
@@ -58,10 +58,10 @@ public partial class MainWindowViewModel : ViewModelBase
     public AppCenterViewModel? AppsVm { get; private set; }
     public DockerViewModel? DockerVm { get; private set; }
     public ComposeViewModel? ComposeVm { get; private set; }
-    public NetworkViewModel? NetworkVm { get; private set; }
+    public SystemSettingsViewModel? SystemVm { get; private set; }
     public ConsoleViewModel? ConsoleVm { get; private set; }
 
-    public const string Version = "v0.10.0";
+    public const string Version = "v0.11.0";
 
     public MainWindowViewModel(ProfileStore store, TransferService transfers)
     {
@@ -154,7 +154,7 @@ public partial class MainWindowViewModel : ViewModelBase
         IsTabApps = key == "apps";
         IsTabDocker = key == "docker";
         IsTabCompose = key == "compose";
-        IsTabNetwork = key == "network";
+        IsTabSystem = key == "system";
         IsTabConsole = key == "console";
         CurrentView = key switch
         {
@@ -163,7 +163,7 @@ public partial class MainWindowViewModel : ViewModelBase
             "apps" => AppsVm,
             "docker" => DockerVm,
             "compose" => ComposeVm,
-            "network" => NetworkVm,
+            "system" => SystemVm,
             "console" => ConsoleVm,
             _ => null,
         };
@@ -251,7 +251,7 @@ public partial class MainWindowViewModel : ViewModelBase
         AppsVm = new AppCenterViewModel(session);
         DockerVm = new DockerViewModel(session, this);
         ComposeVm = new ComposeViewModel(session, this);
-        NetworkVm = new NetworkViewModel(session, this);
+        SystemVm = new SystemSettingsViewModel(session, this);
         ConsoleVm = new ConsoleViewModel(session);
 
         IsConnected = true;
@@ -292,8 +292,8 @@ public partial class MainWindowViewModel : ViewModelBase
         DockerVm = null;
         ComposeVm?.Cleanup();
         ComposeVm = null;
-        NetworkVm?.Cleanup();
-        NetworkVm = null;
+        SystemVm?.Cleanup();
+        SystemVm = null;
         ConsoleVm?.Cleanup(); // 关闭 PTY 交互终端
         ConsoleVm = null;
         CurrentView = null;

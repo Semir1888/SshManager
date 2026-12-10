@@ -25,8 +25,8 @@
     <DataTemplate x:DataType="vm:ComposeViewModel">
       <v:ComposeView/>
     </DataTemplate>
-    <DataTemplate x:DataType="vm:NetworkViewModel">
-      <v:NetworkView/>
+    <DataTemplate x:DataType="vm:SystemSettingsViewModel">
+      <v:SystemSettingsView/>
     </DataTemplate>
     <DataTemplate x:DataType="vm:ConsoleViewModel">
       <v:ConsoleView/>
@@ -283,12 +283,12 @@
                   <TextBlock Text="编排" VerticalAlignment="Center"/>
                 </StackPanel>
               </ToggleButton>
-              <ToggleButton Classes="tab" IsChecked="{Binding IsTabNetwork, Mode=OneWay}"
-                            Command="{Binding SelectTabCommand}" CommandParameter="network">
+              <ToggleButton Classes="tab" IsChecked="{Binding IsTabSystem, Mode=OneWay}"
+                            Command="{Binding SelectTabCommand}" CommandParameter="system">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                  <Path Classes="icon c-dim" Data="{StaticResource IcGlobe}" Width="15" Height="15"
+                  <Path Classes="icon c-dim" Data="{StaticResource IcSliders}" Width="15" Height="15"
                         VerticalAlignment="Center"/>
-                  <TextBlock Text="网络设置" VerticalAlignment="Center"/>
+                  <TextBlock Text="系统设置" VerticalAlignment="Center"/>
                 </StackPanel>
               </ToggleButton>
               <ToggleButton Classes="tab" IsChecked="{Binding IsTabConsole, Mode=OneWay}"

@@ -1,0 +1,90 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SshManager.App.ViewModels"
+             xmlns:v="using:SshManager.App.Views"
+             x:Class="SshManager.App.Views.SystemSettingsView"
+             x:DataType="vm:SystemSettingsViewModel">
+
+  <UserControl.DataTemplates>
+    <DataTemplate x:DataType="vm:NetworkViewModel">
+      <v:NetworkView/>
+    </DataTemplate>
+    <DataTemplate x:DataType="vm:FirewallViewModel">
+      <v:FirewallView/>
+    </DataTemplate>
+    <DataTemplate x:DataType="vm:AccountsViewModel">
+      <v:AccountsView/>
+    </DataTemplate>
+    <DataTemplate x:DataType="vm:HostViewModel">
+      <v:HostView/>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <DockPanel>
+    <!-- ══════════ 页标题 + 子 Tab ══════════ -->
+    <Border DockPanel.Dock="Top" Padding="0,0,0,0">
+      <Grid RowDefinitions="Auto,Auto">
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,0,10">
+          <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+            <Path Classes="icon c-acc" Data="{StaticResource IcSliders}" Width="18" Height="18"
+                  VerticalAlignment="Center"/>
+            <TextBlock Classes="t-title" Text="系统设置" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Grid.Column="1" Text="网络 · 防火墙 · 账户 · 主机" Classes="t-dim"
+                     VerticalAlignment="Center" HorizontalAlignment="Right"
+                     TextTrimming="CharacterEllipsis"/>
+          <Button Grid.Column="2" Classes="ghost" Height="30" Padding="14,3" FontSize="12.5"
+                  Command="{Binding Network.RefreshCommand}" ToolTip.Tip="刷新网络状态（各子页另有独立刷新）">
+            <StackPanel Orientation="Horizontal" Spacing="7">
+              <Path Classes="icon c-dim" Data="{StaticResource IcRefresh}" Width="14" Height="14"
+                    VerticalAlignment="Center"/>
+              <TextBlock Text="刷新"/>
+            </StackPanel>
+          </Button>
+        </Grid>
+
+        <!-- 子 Tab 条（横向滚动防窄窗口） -->
+        <Border Grid.Row="1" BorderBrush="{DynamicResource C_Border}" BorderThickness="0,0,0,1">
+          <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,0,-1">
+              <ToggleButton Classes="itab" IsChecked="{Binding IsTabNetwork, Mode=OneWay}"
+                            Command="{Binding SelectSubTabCommand}" CommandParameter="network">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcGlobe}" Width="14" Height="14"
+                        VerticalAlignment="Center"/>
+                  <TextBlock Text="网络设置" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ToggleButton>
+              <ToggleButton Classes="itab" IsChecked="{Binding IsTabFirewall, Mode=OneWay}"
+                            Command="{Binding SelectSubTabCommand}" CommandParameter="firewall">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcShield}" Width="14" Height="14"
+                        VerticalAlignment="Center"/>
+                  <TextBlock Text="防火墙" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ToggleButton>
+              <ToggleButton Classes="itab" IsChecked="{Binding IsTabAccounts, Mode=OneWay}"
+                            Command="{Binding SelectSubTabCommand}" CommandParameter="accounts">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcUser}" Width="14" Height="14"
+                        VerticalAlignment="Center"/>
+                  <TextBlock Text="账户管理" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ToggleButton>
+              <ToggleButton Classes="itab" IsChecked="{Binding IsTabHost, Mode=OneWay}"
+                            Command="{Binding SelectSubTabCommand}" CommandParameter="host">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcServer}" Width="14" Height="14"
+                        VerticalAlignment="Center"/>
+                  <TextBlock Text="主机管理" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ToggleButton>
+            </StackPanel>
+          </ScrollViewer>
+        </Border>
+      </Grid>
+    </Border>
+
+    <ContentControl Content="{Binding CurrentTab}" Margin="0,14,0,0"/>
+  </DockPanel>
+</UserControl>

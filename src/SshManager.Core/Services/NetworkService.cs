@@ -34,8 +34,9 @@ public sealed record IpConfig(
 }
 
 /// <summary>
-/// 服务器网络参数读取/修改（工程配置用）。
-/// 网卡 IP：优先 nmcli（NetworkManager 场景，含 WiFi 网卡），否则生成 netplan 配置（networkd 场景）。
+/// 服务器网络参数读取/修改（系统设置-网络）。
+/// 网卡 IP：netplan 权威接管（深度合并 + 剥离冲突文件 + cloud-init 禁用，见 .Persisted/.Apply 分部）；
+/// 无 netplan 时回退 NetworkManager 持久连接（nmcli，含 WiFi 网卡）。
 /// WiFi 扫描/连接依赖 nmcli；防火墙依赖 ufw；未安装时界面给出提示。
 /// </summary>
 public sealed partial class NetworkService(SshSession session)
@@ -204,34 +205,7 @@ public sealed partial class NetworkService(SshSession session)
 
     // ------------------------------------------------------------------ 应用 IP
 
-    /// <summary>经 NetworkManager 应用 IP 配置（修改连接并 up）。sudoRun 由调用方注入（负责密码弹窗）。</summary>
-    public async Task<string?> ApplyViaNmAsync(string conName, IpConfig cfg, Func<string, Task<string?>> sudoRun)
-    {
-        if (cfg.UseDhcp)
-        {
-            var err = await sudoRun(
-                $"nmcli connection modify {Q(conName)} ipv4.method auto ipv4.addresses \"\" " +
-                "ipv4.gateway \"\" ipv4.dns \"\" ipv4.ignore-auto-dns no ipv4.routes \"\" connection.autoconnect yes");
-            if (err != null) return err;
-        }
-        else
-        {
-            if (cfg.Addresses.Count == 0) return "静态模式至少需要一个 IPv4 地址。";
-            var dnsPart = cfg.Dns.Count > 0
-                ? $" ipv4.dns {Q(string.Join(",", cfg.Dns))} ipv4.ignore-auto-dns yes"
-                : " ipv4.dns \"\" ipv4.ignore-auto-dns no";
-            var gwPart = cfg.Gateway.Length > 0 ? $" ipv4.gateway {Q(cfg.Gateway)}" : " ipv4.gateway \"\"";
-            var addrs = string.Join(",", cfg.Cidrs);
-            var err = await sudoRun(
-                $"nmcli connection modify {Q(conName)} ipv4.method manual " +
-                $"ipv4.addresses {Q(addrs)}{gwPart}{dnsPart} ipv4.routes \"\" connection.autoconnect yes");
-            if (err != null) return err;
-        }
-        // nmcli up 会短暂断链再恢复
-        return await sudoRun($"nmcli --wait 60 connection up {Q(conName)}");
-    }
-
-    /// <summary>生成 netplan YAML（支持多个 IPv4、多 DNS、单默认网关）。</summary>
+    /// <summary>生成 netplan YAML（无继承字段的纯表单渲染；带接管时用 NetplanConfig.BuildTakeoverYaml）。</summary>
     public static string BuildNetplanYaml(IpConfig cfg, string renderer = "networkd")
     {
         renderer = renderer is "NetworkManager" or "networkd" ? renderer : "networkd";
@@ -248,9 +222,12 @@ public sealed partial class NetworkService(SshSession session)
         else
         {
             sb.AppendLine("      dhcp4: false");
-            sb.AppendLine("      addresses:");
-            foreach (var a in cfg.Addresses)
-                sb.AppendLine($"        - {a.Cidr}");
+            if (cfg.Addresses.Count > 0)
+            {
+                sb.AppendLine("      addresses:");
+                foreach (var a in cfg.Addresses)
+                    sb.AppendLine($"        - {a.Cidr}");
+            }
             if (cfg.Gateway.Length > 0)
             {
                 sb.AppendLine("      routes:");
@@ -266,28 +243,6 @@ public sealed partial class NetworkService(SshSession session)
             }
         }
         return sb.ToString();
-    }
-
-    /// <summary>写 netplan 配置并应用（临时文件 → 备份旧文件 → sudo 安装到 /etc/netplan → netplan apply）。</summary>
-    public async Task<string?> ApplyViaNetplanAsync(IpConfig cfg, string yaml, Func<string, Task<string?>> sudoRun)
-    {
-        var tmp = "/tmp/sshmanager-netplan-" + cfg.Iface.Replace("/", "_") + ".yaml";
-        var target = $"/etc/netplan/99-sshmanager-{cfg.Iface}.yaml";
-        try
-        {
-            var w = await _s.WriteFileBytesAsync(tmp, Encoding.UTF8.GetBytes(yaml));
-            if (w.Status != WriteStatus.Ok)
-                return "写入服务器临时文件失败：" + w.Describe();
-            // 已有同目标文件先备份；install 原子替换并限定权限，最后应用
-            return await sudoRun(
-                $"cp -f -- {Q(target)} {Q(target + ".bak")} 2>/dev/null; " +
-                $"install -m 600 -- {Q(tmp)} {Q(target)} && netplan apply");
-        }
-        finally
-        {
-            try { await _s.RunAsync("rm -f -- " + Q(tmp), TimeSpan.FromSeconds(10)); }
-            catch { /* 临时文件清理失败可忽略 */ }
-        }
     }
 
     // ------------------------------------------------------------------ WiFi（依赖 NetworkManager）
@@ -452,21 +407,6 @@ public sealed partial class NetworkService(SshSession session)
     /// <summary>修改规则：同一条 shell 命令内先按编号删除旧规则、再添加新规则（避免两次 sudo 间编号漂移）。</summary>
     public Task<string?> ModifyUfwRuleAsync(int num, string addCommand, Func<string, Task<string?>> sudoRun)
         => sudoRun($"{UfwPrefix} ufw --force delete {num} && {addCommand}");
-
-    // ------------------------------------------------------------------ 主机名
-
-    public async Task<string> GetHostnameAsync()
-    {
-        var h = await RunOutAsync("hostname");
-        return h.Trim();
-    }
-
-    /// <summary>校验主机名字符集。</summary>
-    public static bool IsValidHostname(string name) =>
-        Regex.IsMatch(name ?? "", @"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,62}$");
-
-    public Task<string?> SetHostnameAsync(string name, Func<string, Task<string?>> sudoRun)
-        => sudoRun($"hostnamectl set-hostname {Q(name)}");
 
     // ------------------------------------------------------------------ 工具
 

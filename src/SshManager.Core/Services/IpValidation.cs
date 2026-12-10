@@ -93,25 +93,9 @@ public static class IpValidation
         return null;
     }
 
-    /// <summary>
-    /// 完整配置校验。
-    /// </summary>
-    /// <param name="cfg">待下发配置。</param>
-    /// <param name="oldAddresses">该网卡当前 IPv4（用于判断 SSH 地址是否被移除）。</param>
-    /// <param name="sshServerIp">$SSH_CONNECTION 第 3 段（服务端 IP）。</param>
-    public static List<string> Validate(
-        IpConfig cfg,
-        IReadOnlyList<Ipv4Address> oldAddresses,
-        string sshServerIp,
-        out bool sshIpRemoved,
-        out bool sshIpUnknown)
+    /// <summary>静态模式校验：地址格式/去重/网络地址、网关子网、DNS 格式。</summary>
+    private static void ValidateStatic(IpConfig cfg, List<string> errors)
     {
-        var errors = new List<string>();
-        sshIpRemoved = false;
-        sshIpUnknown = string.IsNullOrWhiteSpace(sshServerIp);
-
-        if (cfg.UseDhcp) return errors;
-
         if (cfg.Addresses.Count == 0)
             errors.Add("静态模式至少需要一个 IPv4 地址。");
 
@@ -155,6 +139,41 @@ public static class IpValidation
                 errors.Add($"DNS 地址格式不正确：{dns}");
             else if (!seenDns.Add(d))
                 errors.Add($"DNS 地址重复：{d}");
+        }
+    }
+
+    /// <summary>
+    /// 完整配置校验。
+    /// </summary>
+    /// <param name="cfg">待下发配置。</param>
+    /// <param name="oldAddresses">该网卡当前 IPv4（用于判断 SSH 地址是否被移除）。</param>
+    /// <param name="sshServerIp">$SSH_CONNECTION 第 3 段（服务端 IP）。</param>
+    public static List<string> Validate(
+        IpConfig cfg,
+        IReadOnlyList<Ipv4Address> oldAddresses,
+        string sshServerIp,
+        out bool sshIpRemoved,
+        out bool sshIpUnknown)
+    {
+        var errors = new List<string>();
+        sshIpRemoved = false;
+        sshIpUnknown = string.IsNullOrWhiteSpace(sshServerIp);
+
+        if (cfg.Mode == IpMode.Disabled)
+        {
+            // 禁用 IPv4：不允许残留网关/DNS（UI 层已禁用表单，这里兜底）
+            if (!string.IsNullOrWhiteSpace(cfg.Gateway))
+                errors.Add("禁用 IPv4 时不能设置默认网关。");
+            if (cfg.Dns.Count > 0)
+                errors.Add("禁用 IPv4 时不能设置 DNS。");
+        }
+        else if (cfg.UseDhcp)
+        {
+            return errors;
+        }
+        else
+        {
+            ValidateStatic(cfg, errors);
         }
 
         if (!string.IsNullOrWhiteSpace(sshServerIp)

@@ -191,6 +191,8 @@ SshManager/
 
 需要 .NET 8 SDK（`dotnet --version` ≥ 8.0）。
 
+> 在 VS Code 内用 C# Dev Kit（11.12+）的构建/调试/发布任务时，需要 .NET SDK 10.0.400+（Dev Kit 会向 MSBuild 注入按 .NET 10 编译的任务）；纯命令行构建仍可用 .NET 8+ SDK。
+
 ```bash
 # 还原 + 编译（Debug）
 dotnet build

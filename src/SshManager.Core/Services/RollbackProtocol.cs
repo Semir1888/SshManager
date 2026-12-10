@@ -121,6 +121,10 @@ if [ -f "$STATE/pending-$token.env" ]; then
         [ -f "$BACKUP_DIR/disabled/$saved" ] && cp -a "$BACKUP_DIR/disabled/$saved" "$orig"
       done < "$BACKUP_DIR/disabled.map"
     fi
+    # cloud-init 网络禁用文件：仅在我们创建（原来不存在）时回滚删除
+    if [ -n "${CLOUDINIT_CFG:-}" ] && [ ! -f "$BACKUP_DIR/cloudinit-preexisting" ]; then
+      rm -f "$CLOUDINIT_CFG"
+    fi
     netplan generate >/dev/null 2>&1 || true
     netplan apply >/dev/null 2>&1 || true
   elif [ "${BACKEND:-}" = "nm" ]; then

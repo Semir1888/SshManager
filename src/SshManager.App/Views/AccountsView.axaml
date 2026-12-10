@@ -1,0 +1,109 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SshManager.App.ViewModels"
+             x:Class="SshManager.App.Views.AccountsView"
+             x:DataType="vm:AccountsViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.cardh">
+      <Setter Property="FontSize" Value="14.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.nact">
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Padding" Value="14,3"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- ══════════ 标题行 ══════════ -->
+    <Border DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+          <Path Classes="icon c-acc" Data="{StaticResource IcUser}" Width="16" Height="16"
+                VerticalAlignment="Center"/>
+          <TextBlock Classes="cardh" Text="账户管理" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="t-dim"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding StatusText}"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <ProgressBar Classes="slim" Width="16" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                       VerticalAlignment="Center"/>
+          <Button Classes="ghost nact" Command="{Binding ReloadCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Path Classes="icon c-dim" Data="{StaticResource IcRefresh}" Width="14" Height="14"
+                    VerticalAlignment="Center"/>
+              <TextBlock Text="刷新" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <Button Classes="primary nact" Command="{Binding AddUserCommand}"
+                  IsEnabled="{Binding !IsBusy}">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Path Stretch="Uniform" Data="{StaticResource IcPlus}" Stroke="{DynamicResource C_AccFg}"
+                    StrokeThickness="2" StrokeJoin="Round" StrokeLineCap="Round"
+                    VerticalAlignment="Center" Fill="Transparent" Width="13" Height="13"/>
+              <TextBlock Text="创建用户" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- ══════════ 用户列表 ══════════ -->
+    <Border Classes="card sub" Padding="0" Margin="0,14,0,0" MinHeight="120">
+      <ScrollViewer>
+        <ItemsControl ItemsSource="{Binding Users}" Margin="6,4">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:UserItemViewModel">
+              <Border Padding="10,7" BorderBrush="{DynamicResource C_Border}"
+                      BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="150,44,*,104,Auto" ColumnSpacing="8">
+                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5"
+                               VerticalAlignment="Center"/>
+                    <Border Classes="badge" IsVisible="{Binding IsRoot}" VerticalAlignment="Center">
+                      <TextBlock Text="root" FontSize="10" Foreground="{DynamicResource C_Warn}"/>
+                    </Border>
+                    <Border Classes="badge" IsVisible="{Binding IsLocked}" VerticalAlignment="Center">
+                      <TextBlock Text="已锁定" FontSize="10" Foreground="{DynamicResource C_Danger}"/>
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding UidText}" Classes="t-dim" FontSize="12"
+                             VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"/>
+                  <TextBlock Grid.Column="2" Text="{Binding Home}" Classes="t-dim" FontSize="12"
+                             VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding HomeShellText}"/>
+                  <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Border Classes="badge" IsVisible="{Binding IsSudoer}" VerticalAlignment="Center">
+                      <TextBlock Text="sudo" FontSize="10" Foreground="{DynamicResource C_Acc}"/>
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="ghost" Height="26" Padding="10,3" FontSize="12"
+                            Command="{Binding ChangePasswordCommand}" Content="改密码"
+                            ToolTip.Tip="修改该用户的登录密码"/>
+                    <Button Classes="ghost" Height="26" Padding="10,3" FontSize="12"
+                            Command="{Binding ToggleSudoCommand}" IsVisible="{Binding CanToggleSudo}"
+                            Content="{Binding SudoActionText}"
+                            ToolTip.Tip="加入/移出 sudo 组"/>
+                    <Button Classes="ghost" Height="26" Padding="10,3" FontSize="12"
+                            Command="{Binding ToggleLockCommand}" IsVisible="{Binding CanLock}"
+                            Content="{Binding LockActionText}"
+                            ToolTip.Tip="锁定/解锁登录"/>
+                    <Button Classes="ghost" Height="26" Padding="10,3" FontSize="12"
+                            Command="{Binding DeleteCommand}" IsVisible="{Binding CanDelete}"
+                            Content="删除" ToolTip.Tip="删除用户及其家目录（不可恢复）"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+  </DockPanel>
+</UserControl>

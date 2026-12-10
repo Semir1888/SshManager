@@ -3,7 +3,10 @@ using SshManager.Core.Models;
 
 namespace SshManager.App.ViewModels;
 
-/// <summary>网络配置应用确认框：后端/目标、预览、警告、接管与 SSH 风险确认。</summary>
+/// <summary>
+/// 网络配置应用确认框：后端/目标、接管清单（自动执行）、警告、SSH 风险确认。
+/// 权威接管（备份 + 剥离/移除 + 继承 + 回滚还原）是自动且安全的，无需手动勾选。
+/// </summary>
 public partial class NetworkApplyDialogViewModel : ViewModelBase
 {
     public NetworkApplyDialogViewModel(IpApplyPlan plan)
@@ -16,12 +19,14 @@ public partial class NetworkApplyDialogViewModel : ViewModelBase
     public IReadOnlyList<string> Errors => Plan.Errors;
     public bool HasErrors => Plan.Errors.Count > 0;
     public bool HasWarnings => Plan.Warnings.Count > 0;
-    public bool NeedTakeover => Plan.NeedTakeover;
+    public bool NeedTakeover => Plan.NeedTakeover || Plan.DisableCloudInit;
     public bool HasSshRisk => Plan.SshIpRemoved || Plan.SshIpRemovedUnknown;
+
+    public IReadOnlyList<string> TakeoverLines => Plan.TakeoverSummary;
 
     public string BackendText => Plan.Backend switch
     {
-        "netplan" => "netplan（写入 /etc/netplan 持久化文件）",
+        "netplan" => "netplan（写入 /etc/netplan 权威配置文件）",
         "nm" => "NetworkManager（nmcli 连接配置）",
         _ => "未知后端",
     };
@@ -34,14 +39,10 @@ public partial class NetworkApplyDialogViewModel : ViewModelBase
         ? $"新配置不包含当前 SSH 连接使用的地址 {Plan.SshServerIp}。应用后会话可能断开；若断开或未确认，120 秒后自动恢复旧配置。"
         : "无法确定当前 SSH 连接使用的服务器地址；请谨慎操作，120 秒内未确认将自动回滚。";
 
-    [ObservableProperty] private bool _allowTakeover;
     [ObservableProperty] private bool _acceptRisk;
 
-    public bool CanApply => !HasErrors
-                            && (!NeedTakeover || AllowTakeover)
-                            && (!HasSshRisk || AcceptRisk);
+    public bool CanApply => !HasErrors && (!HasSshRisk || AcceptRisk);
 
-    partial void OnAllowTakeoverChanged(bool value) => OnPropertyChanged(nameof(CanApply));
     partial void OnAcceptRiskChanged(bool value) => OnPropertyChanged(nameof(CanApply));
 
     public bool TryConfirm() => CanApply;

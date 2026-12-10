@@ -57,12 +57,14 @@ public static class NmcliConfig
     {
         var mode = method.Trim().Equals("manual", StringComparison.OrdinalIgnoreCase)
             ? IpMode.Static
-            : IpMode.Dhcp;
+            : method.Trim().Equals("disabled", StringComparison.OrdinalIgnoreCase)
+                ? IpMode.Disabled
+                : IpMode.Dhcp;
         var addrList = ParseAddresses(addresses);
         var dnsList = ParseDns(dns);
-        if (mode == IpMode.Dhcp)
+        if (mode != IpMode.Static)
         {
-            // DHCP 连接也可能保存了旧静态字段；不要把它们当作持久化地址
+            // DHCP/禁用连接也可能保存了旧静态字段；不要把它们当作持久化地址
             addrList.Clear();
         }
         return new PersistentIpConfig
@@ -83,6 +85,11 @@ public static class NmcliConfig
     public static string BuildModifyCommand(string connectionId, IpConfig cfg)
     {
         var id = UnixPath.ShellQuote(connectionId);
+        if (cfg.Mode == IpMode.Disabled)
+        {
+            return $"nmcli connection modify {id} ipv4.method disabled ipv4.addresses \"\" " +
+                   "ipv4.gateway \"\" ipv4.dns \"\" ipv4.routes \"\" connection.autoconnect yes";
+        }
         if (cfg.UseDhcp)
         {
             return $"nmcli connection modify {id} ipv4.method auto ipv4.addresses \"\" " +

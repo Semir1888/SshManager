@@ -12,7 +12,10 @@ using SshManager.Core.Services;
 
 namespace SshManager.App.ViewModels;
 
-/// <summary>网卡 IPv4 配置面板：多地址、多 DNS、单网关、预览、持久化与 120 秒回滚。</summary>
+/// <summary>
+/// 网卡 IPv4 编辑面板（Ubuntu 24 网络设置风格）：
+/// 方法（自动 DHCP / 手动 / 禁用）+ 地址/网关/DNS + 权威接管 + 120 秒回滚。
+/// </summary>
 public partial class IpConfigPanelViewModel : ViewModelBase
 {
     private readonly SshSession _session;
@@ -47,11 +50,13 @@ public partial class IpConfigPanelViewModel : ViewModelBase
     }
 
     public ObservableCollection<IpAddressRowViewModel> AddressRows { get; } = new();
-    public ObservableCollection<DnsRowViewModel> DnsRows { get; } = new();
 
-    [ObservableProperty] private bool _useDhcp = true;
-    [ObservableProperty] private bool _useStatic;
+    /// <summary>IPv4 方法（与 Ubuntu 一致）：0=自动(DHCP) 1=手动 2=禁用。</summary>
+    public IReadOnlyList<string> MethodChoices { get; } = new[] { "自动（DHCP）", "手动", "禁用" };
+
+    [ObservableProperty] private int _methodIndex;
     [ObservableProperty] private string _gatewayText = "";
+    [ObservableProperty] private string _dnsText = "";
     [ObservableProperty] private string _ifStatus = "";
     [ObservableProperty] private string _summaryText = "";
     [ObservableProperty] private string _ipv6Text = "";
@@ -75,6 +80,22 @@ public partial class IpConfigPanelViewModel : ViewModelBase
     [ObservableProperty] private string _applyLogText = "";
     [ObservableProperty] private bool _isApplyLogOpen;
 
+    public bool IsDhcp => MethodIndex == 0;
+    public bool IsManual => MethodIndex == 1;
+    public bool IsDisabled => MethodIndex == 2;
+    public bool HasInterface => _iface != null;
+
+    partial void OnMethodIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsDhcp));
+        OnPropertyChanged(nameof(IsManual));
+        OnPropertyChanged(nameof(IsDisabled));
+        // 切回手动且没有地址行时预置一行，避免空白表单
+        if (value == 1 && AddressRows.Count == 0 && !_suppress)
+            AddressRows.Add(new IpAddressRowViewModel(this));
+        OnFormChanged();
+    }
+
     // ---------------------------------------------------------------- 选择网卡
 
     public void SetInterface(NetIfItemViewModel? row)
@@ -87,15 +108,16 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         if (model == null)
         {
             _initialized = false;
-            _iface = null;
             SummaryText = "";
             Ipv6Text = "";
             SourceText = "";
             PersistenceText = "";
             IsUnsupported = false;
             CanApply = false;
+            OnPropertyChanged(nameof(HasInterface));
             return;
         }
+        OnPropertyChanged(nameof(HasInterface));
 
         UpdateSummary();
         IsUnsupported = model.UnsupportedKind;
@@ -206,19 +228,22 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         var dns = authoritative ? persisted.Dns : iface.DnsServers;
 
         _suppress = true;
-        UseDhcp = mode == IpMode.Dhcp;
-        UseStatic = !UseDhcp;
+        MethodIndex = mode switch
+        {
+            IpMode.Static => 1,
+            IpMode.Disabled => 2,
+            _ => 0,
+        };
         GatewayText = gateway;
+        DnsText = string.Join(", ", dns);
         AddressRows.Clear();
-        foreach (var a in addresses)
-            AddressRows.Add(new IpAddressRowViewModel(this, a.Address, a.Prefix.ToString()));
-        if (AddressRows.Count == 0)
-            AddressRows.Add(new IpAddressRowViewModel(this));
-        DnsRows.Clear();
-        foreach (var d in dns)
-            DnsRows.Add(new DnsRowViewModel(this, d));
-        if (DnsRows.Count == 0)
-            DnsRows.Add(new DnsRowViewModel(this));
+        if (mode != IpMode.Disabled)
+        {
+            foreach (var a in addresses)
+                AddressRows.Add(new IpAddressRowViewModel(this, a.Address, a.Prefix.ToString()));
+            if (AddressRows.Count == 0)
+                AddressRows.Add(new IpAddressRowViewModel(this));
+        }
         _suppress = false;
         OnFormChanged();
     }
@@ -252,31 +277,8 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         RebuildFormState();
     }
 
-    partial void OnUseDhcpChanged(bool value)
-    {
-        if (_suppress) return;
-        if (value && UseStatic)
-        {
-            _suppress = true;
-            UseStatic = false;
-            _suppress = false;
-        }
-        OnFormChanged();
-    }
-
-    partial void OnUseStaticChanged(bool value)
-    {
-        if (_suppress) return;
-        if (value && UseDhcp)
-        {
-            _suppress = true;
-            UseDhcp = false;
-            _suppress = false;
-        }
-        OnFormChanged();
-    }
-
     partial void OnGatewayTextChanged(string value) => OnFormChanged();
+    partial void OnDnsTextChanged(string value) => OnFormChanged();
 
     internal void AddAddressRow()
     {
@@ -295,24 +297,14 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         OnFormChanged();
     }
 
-    internal void AddDnsRow()
-    {
-        DnsRows.Add(new DnsRowViewModel(this));
-        OnFormChanged();
-    }
-
-    [RelayCommand]
-    private void AddDns() => AddDnsRow();
-
-    internal void RemoveDns(DnsRowViewModel row)
-    {
-        DnsRows.Remove(row);
-        OnFormChanged();
-    }
-
     private IpConfig BuildConfig()
     {
-        var mode = UseDhcp ? IpMode.Dhcp : IpMode.Static;
+        var mode = MethodIndex switch
+        {
+            1 => IpMode.Static,
+            2 => IpMode.Disabled,
+            _ => IpMode.Dhcp,
+        };
         var addresses = new List<Ipv4Address>();
         var dns = new List<string>();
         if (mode == IpMode.Static)
@@ -323,14 +315,19 @@ public partial class IpConfigPanelViewModel : ViewModelBase
                     addresses.Add(a);
             }
         }
-        foreach (var row in DnsRows)
+        if (mode == IpMode.Static)
         {
-            if (IpValidation.TryParseIPv4Strict(row.Server, out var d) && !dns.Contains(d))
-                dns.Add(d);
+            foreach (var raw in (DnsText ?? "").Split(new[] { ',', '，', ' ', ';', '\t' },
+                         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (IpValidation.TryParseIPv4Strict(raw, out var d) && !dns.Contains(d))
+                    dns.Add(d);
+            }
         }
 
         var gateway = (GatewayText ?? "").Trim();
-        if (gateway.Length > 0 && IpValidation.TryParseIPv4Strict(gateway, out var gw))
+        if (mode != IpMode.Static) gateway = "";
+        else if (gateway.Length > 0 && IpValidation.TryParseIPv4Strict(gateway, out var gw))
             gateway = gw;
         return new IpConfig(_iface?.Name ?? "", mode, addresses, gateway, dns);
     }
@@ -345,7 +342,7 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         }
 
         var errors = new List<string>();
-        if (!UseDhcp)
+        if (IsManual)
         {
             foreach (var row in AddressRows)
             {
@@ -353,24 +350,24 @@ public partial class IpConfigPanelViewModel : ViewModelBase
                 if (row.ErrorText.Length > 0) errors.Add("地址：" + row.ErrorText);
             }
             if (AddressRows.Count == 0)
-                errors.Add("静态模式至少需要一个 IPv4 地址。");
+                errors.Add("手动模式至少需要一个 IPv4 地址。");
         }
         else
         {
             foreach (var row in AddressRows) row.ErrorText = "";
         }
 
-        foreach (var row in DnsRows)
+        if (IsManual)
         {
-            if (string.IsNullOrWhiteSpace(row.Server))
+            foreach (var raw in (DnsText ?? "").Split(new[] { ',', '，', ' ', ';', '\t' },
+                         StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                row.ErrorText = "";
-                continue;
+                if (!IpValidation.TryParseIPv4Strict(raw, out _))
+                {
+                    errors.Add($"DNS “{raw}” 格式不正确（多个用逗号分隔）。");
+                    break;
+                }
             }
-            row.ErrorText = IpValidation.TryParseIPv4Strict(row.Server, out _)
-                ? ""
-                : "DNS 格式不正确。";
-            if (row.ErrorText.Length > 0) errors.Add("DNS：" + row.ErrorText);
         }
 
         var cfg = BuildConfig();
@@ -388,7 +385,7 @@ public partial class IpConfigPanelViewModel : ViewModelBase
             HasSshRisk = true;
             SshRiskText = $"新配置会移除当前 SSH 地址 {_env.SshServerIp}；应用后可能断线，120 秒未确认将自动回滚。";
         }
-        else if (UseDhcp && _env.SshServerIp.Length > 0
+        else if (IsDhcp && _env.SshServerIp.Length > 0
                  && _iface.Ipv4Addresses.Any(a => a.Address.Equals(_env.SshServerIp, StringComparison.Ordinal)))
         {
             HasSshRisk = true;
@@ -401,7 +398,8 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         }
 
         PreviewText = BuildPreview(cfg);
-        CanApply = !IsUnsupported
+        CanApply = HasInterface
+                   && !IsUnsupported
                    && !HasValidationError
                    && !IsBusy
                    && !IsLoading
@@ -410,6 +408,7 @@ public partial class IpConfigPanelViewModel : ViewModelBase
                    && _persisted.ReadError.Length == 0;
     }
 
+    /// <summary>预览 = 权威接管后真正写入的 YAML（含继承字段），与实际下发一致。</summary>
     private string BuildPreview(IpConfig cfg)
     {
         var useNetplan = _env?.NetplanInstalled == true;
@@ -424,9 +423,13 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         var renderer = _persisted?.Renderer is { Length: > 0 } r
             ? r
             : (_iface?.NmManaged == true && _env?.NmRunning == true ? "NetworkManager" : "networkd");
-        var path = NetworkService.NetplanTargetPath(_iface?.Name ?? "");
-        return $"目标：{path}（renderer: {renderer}）\n\n" +
-               NetworkService.BuildNetplanYaml(cfg, renderer);
+        var ifaceName = NetworkService.CleanIfaceName(_iface?.Name ?? "");
+        var path = NetworkService.NetplanTargetPath(ifaceName);
+        var inherited = NetplanConfig.ParseDeviceNode(_persisted?.Takeover?.MergedYaml);
+        var yaml = NetplanConfig.BuildTakeoverYaml(
+            cfg with { Iface = ifaceName }, renderer, ifaceName, inherited,
+            isWifi: _iface?.IsWifi == true);
+        return $"目标：{path}（renderer: {renderer}）\n\n" + yaml;
     }
 
     // ---------------------------------------------------------------- 应用
@@ -493,33 +496,34 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         }
 
         var cfg = BuildConfig();
-        LogApply(cfg.UseDhcp
-            ? "表单：DHCP"
-            : $"表单：静态 {string.Join(", ", cfg.Cidrs)}；网关 {cfg.Gateway}；DNS {string.Join(", ", cfg.Dns)}");
+        LogApply(cfg.Mode switch
+        {
+            IpMode.Dhcp => "表单：DHCP",
+            IpMode.Disabled => "表单：禁用 IPv4",
+            _ => $"表单：静态 {string.Join(", ", cfg.Cidrs)}；网关 {cfg.Gateway}；DNS {string.Join(", ", cfg.Dns)}",
+        });
 
         if (_persisted.SourceFiles.Count > 0)
             LogApply("netplan 来源文件：" + string.Join("、", _persisted.SourceFiles));
-        if (_persisted.ConflictFiles.Count > 0)
-            LogApply("待接管文件：" + string.Join("、", _persisted.ConflictFiles));
-        if (_persisted.ConflictComplex)
-            LogApply("⚠ 存在复杂或不可读的 netplan 文件，可能需要手动合并。");
+        var tk = _persisted.Takeover;
+        if (tk != null)
+        {
+            foreach (var f in tk.AffectedFiles)
+                LogApply($"接管 {f.Path}：{f.Detail}");
+            foreach (var b in tk.Blockers)
+                LogApply("⚠ " + b);
+        }
 
-        var plan = await _net.BuildIpApplyPlanAsync(_iface, cfg, _persisted, _env, allowTakeover: false);
+        // 权威接管是自动且安全的（备份+回滚+继承），无需用户手动勾选
+        var plan = await _net.BuildIpApplyPlanAsync(_iface, cfg, _persisted, _env);
         var dialogVm = new NetworkApplyDialogViewModel(plan);
         var dialog = new NetworkApplyDialog { DataContext = dialogVm };
         if (await dialog.ShowDialog<bool>(Dialogs.MainWindow!) != true)
             return;
-
-        if (plan.NeedTakeover && !dialogVm.AllowTakeover)
-        {
-            IfStatus = "已取消：未允许接管其他 netplan 文件。";
-            return;
-        }
-        if (dialogVm.AllowTakeover && plan.NeedTakeover)
-            plan = await _net.BuildIpApplyPlanAsync(_iface, cfg, _persisted, _env, allowTakeover: true);
         if (plan.Errors.Count > 0)
         {
             IfStatus = string.Join("\n", plan.Errors);
+            IsApplyLogOpen = true;
             return;
         }
 
@@ -554,7 +558,7 @@ public partial class IpConfigPanelViewModel : ViewModelBase
             {
                 IfStatus = result.Error.Length > 0 ? result.Error : result.Message;
                 if (result.SessionLost)
-                    IfStatus = "SSH 连接可能已断开；120 秒内未确认将自动回滚。请重连后到网络页处理。";
+                    IfStatus = "SSH 连接可能已断开；120 秒内未确认将自动回滚。请重连后到系统设置-网络页处理。";
                 _owner.SetStatus($"{_iface.Name} 网络配置失败：{FirstLine(result.Error)}", error: true);
                 IsApplyLogOpen = true;
             }
@@ -562,7 +566,7 @@ public partial class IpConfigPanelViewModel : ViewModelBase
         catch (SessionDisconnectedException)
         {
             LogApply("SSH 连接已断开；120 秒内未确认将自动回滚。");
-            IfStatus = "SSH 连接已断开；120 秒内未确认将自动回滚。请重连后到网络页处理。";
+            IfStatus = "SSH 连接已断开；120 秒内未确认将自动回滚。请重连后到系统设置-网络页处理。";
             IsApplyLogOpen = true;
         }
         catch (Exception ex)
