@@ -1,0 +1,198 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:SshManager.App.ViewModels"
+             xmlns:m="using:SshManager.Core.Models"
+             x:Class="SshManager.App.Views.SoundDisplayView"
+             x:DataType="vm:SoundDisplayViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.nlbl">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg2}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.cardh">
+      <Setter Property="FontSize" Value="14.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource C_Fg}"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.nact">
+      <Setter Property="Height" Value="30"/>
+      <Setter Property="Padding" Value="14,3"/>
+      <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <!-- 主色按钮里的图标用白底色 -->
+    <Style Selector="Button.primary Path.icon">
+      <Setter Property="Stroke" Value="{DynamicResource C_AccFg}"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <Border DockPanel.Dock="Top">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+        <TextBlock Classes="cardh" Text="声音与显示"/>
+        <TextBlock Grid.Column="1" Classes="t-dim" VerticalAlignment="Center"
+                   Text="音量（PipeWire / PulseAudio / ALSA） · 屏幕背光（/sys/class/backlight）"
+                   TextTrimming="CharacterEllipsis"/>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8">
+          <ProgressBar Classes="slim" Width="16" IsIndeterminate="True" IsVisible="{Binding IsBusy}"
+                       VerticalAlignment="Center"/>
+          <Button Classes="ghost nact" Command="{Binding ReloadCommand}">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Path Classes="icon c-dim" Data="{StaticResource IcRefresh}" Width="14" Height="14"
+                    VerticalAlignment="Center"/>
+              <TextBlock Text="刷新" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <ScrollViewer Margin="0,14,0,0">
+      <StackPanel Spacing="12">
+
+        <!-- ══════════ 音量 ══════════ -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Path Classes="icon c-acc" Data="{StaticResource IcVolume}"/>
+                <TextBlock Classes="cardh" Text="输出音量"/>
+                <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding AudioAvailable}">
+                  <TextBlock Text="{Binding AudioBackend}" FontSize="10.5"
+                             Foreground="{DynamicResource C_Info}"/>
+                </Border>
+              </StackPanel>
+              <TextBlock Grid.Column="1" Text="{Binding AudioStatus}" Classes="t-dim"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420"
+                         ToolTip.Tip="{Binding AudioStatus}"/>
+            </Grid>
+
+            <!-- 音频不可用提示 -->
+            <Border Classes="card sub" Padding="12,10" IsVisible="{Binding !AudioAvailable}">
+              <TextBlock Classes="t-dim" TextWrapping="Wrap" Text="{Binding AudioHint}"/>
+            </Border>
+
+            <StackPanel Spacing="12" IsVisible="{Binding AudioAvailable}">
+              <!-- 输出设备选择 -->
+              <Grid ColumnDefinitions="76,*,Auto" ColumnSpacing="10">
+                <TextBlock Classes="nlbl" Text="输出设备"/>
+                <ComboBox Grid.Column="1" ItemsSource="{Binding Sinks}" Height="32" MinWidth="280"
+                          HorizontalAlignment="Left" SelectedItem="{Binding SelectedSink}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="m:AudioSink">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Description}" Foreground="{DynamicResource C_Fg}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding Name}" FontSize="10.5"
+                                   Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="240"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Grid.Column="2" Classes="ghost nact" Command="{Binding SetDefaultSinkCommand}"
+                        Content="设为默认" ToolTip.Tip="把选中的设备设为系统默认输出"/>
+              </Grid>
+
+              <!-- 音量：−10% / +10% 步进 + 静音 + 播放测试音 -->
+              <Grid ColumnDefinitions="76,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+                <TextBlock Classes="nlbl" Text="音量"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcVolumeMute}"
+                        IsVisible="{Binding IsMuted}"/>
+                  <Path Classes="icon c-dim" Data="{StaticResource IcVolume}"
+                        IsVisible="{Binding !IsMuted}"/>
+                  <TextBlock Text="{Binding VolumeText}" FontSize="15" FontWeight="SemiBold"
+                             FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" MinWidth="48"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Classes="ghost nact" Command="{Binding VolumeMinusCommand}"
+                          Content="−10%" IsEnabled="{Binding CanAdjustVolume}"
+                          ToolTip.Tip="音量降低 10%"/>
+                  <Button Classes="ghost nact" Command="{Binding VolumePlusCommand}"
+                          Content="+10%" IsEnabled="{Binding CanAdjustVolume}"
+                          ToolTip.Tip="音量提高 10%"/>
+                </StackPanel>
+                <Button Grid.Column="3" Classes="ghost nact" Command="{Binding ToggleMuteCommand}"
+                        Content="{Binding MuteText}" IsEnabled="{Binding CanAdjustVolume}"/>
+                <Button Grid.Column="4" Classes="primary nact" Command="{Binding PlayTestCommand}"
+                        IsEnabled="{Binding CanPlayTest}"
+                        ToolTip.Tip="在服务器上播放一段测试音（优先语音播报），确认现场扬声器工作正常">
+                  <StackPanel Orientation="Horizontal" Spacing="7">
+                    <Path Classes="icon" Data="{StaticResource IcPlay}" Width="13" Height="13"
+                          VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding PlayTestText}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+
+              <TextBlock Classes="t-dim" FontSize="11" TextWrapping="Wrap"
+                         Text="点击 −10% / +10% 步进调节音量（连续点击自动合并下发）。「播放测试音」优先用语音播报（espeak-ng 等），逐级回退到系统音效与正弦音，用于确认现场扬声器与播报链路正常。SSH 用户与桌面用户不同时会自动经 sudo -u 借桌面会话调节（首次需要 sudo 密码）。"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- ══════════ 屏幕亮度 ══════════ -->
+        <Border Classes="card">
+          <StackPanel Spacing="12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Path Classes="icon c-acc" Data="{StaticResource IcSun}"/>
+                <TextBlock Classes="cardh" Text="屏幕亮度"/>
+              </StackPanel>
+              <TextBlock Grid.Column="1" Text="{Binding BrightnessStatus}" Classes="t-dim"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420"
+                         ToolTip.Tip="{Binding BrightnessStatus}"/>
+            </Grid>
+
+            <!-- 背光不可用提示 -->
+            <Border Classes="card sub" Padding="12,10" IsVisible="{Binding !BrightnessAvailable}">
+              <TextBlock Classes="t-dim" TextWrapping="Wrap" Text="{Binding BrightnessHint}"/>
+            </Border>
+
+            <StackPanel Spacing="12" IsVisible="{Binding BrightnessAvailable}">
+              <Grid ColumnDefinitions="76,*" ColumnSpacing="10">
+                <TextBlock Classes="nlbl" Text="背光设备"/>
+                <ComboBox Grid.Column="1" ItemsSource="{Binding Devices}" Height="32" MinWidth="240"
+                          HorizontalAlignment="Left" SelectedItem="{Binding SelectedDevice}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="m:BacklightDevice">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource C_Fg}"
+                                   VerticalAlignment="Center"/>
+                        <TextBlock FontSize="10.5" Foreground="{DynamicResource C_Fg3}"
+                                   VerticalAlignment="Center"
+                                   Text="{Binding Brightness, StringFormat='{}{0}/'}"/>
+                        <TextBlock Text="{Binding Max}" FontSize="10.5"
+                                   Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </Grid>
+
+              <!-- 亮度：−10% / +10% 步进 -->
+              <Grid ColumnDefinitions="76,Auto,Auto,Auto" ColumnSpacing="10">
+                <TextBlock Classes="nlbl" Text="亮度"/>
+                <TextBlock Grid.Column="1" Text="{Binding BrightnessText}" FontSize="15" FontWeight="SemiBold"
+                           FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" MinWidth="130"/>
+                <Button Grid.Column="2" Classes="ghost nact" Command="{Binding BrightnessMinusCommand}"
+                        Content="−10%" IsEnabled="{Binding CanAdjustBrightness}"
+                        ToolTip.Tip="亮度降低 10%"/>
+                <Button Grid.Column="3" Classes="ghost nact" Command="{Binding BrightnessPlusCommand}"
+                        Content="+10%" IsEnabled="{Binding CanAdjustBrightness}"
+                        ToolTip.Tip="亮度提高 10%"/>
+              </Grid>
+
+              <TextBlock Classes="t-dim" FontSize="11" TextWrapping="Wrap"
+                         Text="通过 /sys/class/backlight 直接写硬件亮度（需要 sudo），点击 −10% / +10% 后立即生效且重启保持（连续点击自动合并下发）。"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

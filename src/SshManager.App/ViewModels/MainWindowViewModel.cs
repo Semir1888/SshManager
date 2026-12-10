@@ -61,7 +61,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public SystemSettingsViewModel? SystemVm { get; private set; }
     public ConsoleViewModel? ConsoleVm { get; private set; }
 
-    public const string Version = "v0.11.0";
+    public const string Version = "v0.12.2";
 
     public MainWindowViewModel(ProfileStore store, TransferService transfers)
     {
@@ -171,6 +171,8 @@ public partial class MainWindowViewModel : ViewModelBase
         // 编排页按需激活：切走时停自动刷新，切回时探测/静默刷新
         ComposeVm?.SetActive(key == "compose");
         if (key == "compose") _ = ComposeVm?.ActivateAsync();
+        // 系统设置页：切走时停掉主机页的实时轮询，切回时恢复
+        SystemVm?.SetActive(key == "system");
     }
 
     // ---------------------------------------------------------------- 连接管理
@@ -283,10 +285,12 @@ public partial class MainWindowViewModel : ViewModelBase
         try { _session?.Dispose(); } catch { }
         _session = null;
         TransfersOpen = false;
+        // 先解除文件管理对传输事件的订阅，再重置传输队列（避免 Reset 触发的完成事件打到已废弃的 VM）
+        FilesVm?.Cleanup();
+        FilesVm = null;
         _transfers.Reset();
         OverviewVm?.Cleanup();
         OverviewVm = null;
-        FilesVm = null;
         AppsVm = null;
         DockerVm?.Cleanup();
         DockerVm = null;

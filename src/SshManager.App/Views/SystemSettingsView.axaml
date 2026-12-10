@@ -18,6 +18,9 @@
     <DataTemplate x:DataType="vm:HostViewModel">
       <v:HostView/>
     </DataTemplate>
+    <DataTemplate x:DataType="vm:SoundDisplayViewModel">
+      <v:SoundDisplayView/>
+    </DataTemplate>
   </UserControl.DataTemplates>
 
   <DockPanel>
@@ -30,7 +33,7 @@
                   VerticalAlignment="Center"/>
             <TextBlock Classes="t-title" Text="系统设置" VerticalAlignment="Center"/>
           </StackPanel>
-          <TextBlock Grid.Column="1" Text="网络 · 防火墙 · 账户 · 主机" Classes="t-dim"
+          <TextBlock Grid.Column="1" Text="网络 · 防火墙 · 账户 · 主机 · 声音显示" Classes="t-dim"
                      VerticalAlignment="Center" HorizontalAlignment="Right"
                      TextTrimming="CharacterEllipsis"/>
           <Button Grid.Column="2" Classes="ghost" Height="30" Padding="14,3" FontSize="12.5"
@@ -77,6 +80,14 @@
                   <Path Classes="icon c-dim" Data="{StaticResource IcServer}" Width="14" Height="14"
                         VerticalAlignment="Center"/>
                   <TextBlock Text="主机管理" VerticalAlignment="Center"/>
+                </StackPanel>
+              </ToggleButton>
+              <ToggleButton Classes="itab" IsChecked="{Binding IsTabSoundDisplay, Mode=OneWay}"
+                            Command="{Binding SelectSubTabCommand}" CommandParameter="sounddisplay">
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                  <Path Classes="icon c-dim" Data="{StaticResource IcVolume}" Width="14" Height="14"
+                        VerticalAlignment="Center"/>
+                  <TextBlock Text="声音与显示" VerticalAlignment="Center"/>
                 </StackPanel>
               </ToggleButton>
             </StackPanel>

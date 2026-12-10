@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:SshManager.App.ViewModels"
+             xmlns:s="using:SshManager.App.Services"
              x:Class="SshManager.App.Views.HostView"
              x:DataType="vm:HostViewModel">
 
@@ -25,6 +26,10 @@
       <Setter Property="Height" Value="30"/>
       <Setter Property="Padding" Value="14,3"/>
       <Setter Property="FontSize" Value="12.5"/>
+    </Style>
+    <Style Selector="StackPanel.formrow">
+      <Setter Property="Orientation" Value="Horizontal"/>
+      <Setter Property="Spacing" Value="8"/>
     </Style>
   </UserControl.Styles>
 
@@ -63,67 +68,213 @@
               <TextBlock Grid.Column="1" Text="{Binding HostnameStatus}" Classes="t-dim"
                          VerticalAlignment="Center"/>
             </Grid>
-            <Grid ColumnDefinitions="76,240,28,*,Auto" ColumnSpacing="10">
-              <TextBlock Classes="nlbl" Text="当前主机名"/>
-              <TextBox Grid.Column="1" Classes="nfield" Text="{Binding Hostname}" IsReadOnly="True"
-                       ToolTip.Tip="{Binding Hostname}"/>
-              <TextBox Grid.Column="3" Classes="nfield" Text="{Binding HostnameInput}"
-                       Watermark="输入新主机名（如 edge-01）"/>
-              <Button Grid.Column="4" Classes="primary nact" Command="{Binding SetHostnameCommand}"
-                      Content="设置"/>
-            </Grid>
+            <WrapPanel Orientation="Horizontal">
+              <WrapPanel.Children>
+                <TextBlock Classes="nlbl" Text="当前主机名" Margin="0,0,10,8"/>
+                <TextBox Classes="nfield" Text="{Binding Hostname}" IsReadOnly="True" MinWidth="220"
+                         ToolTip.Tip="{Binding Hostname}" Margin="0,0,10,8"/>
+                <TextBox Classes="nfield" Text="{Binding HostnameInput}" MinWidth="220"
+                         Watermark="输入新主机名（如 edge-01）" Margin="0,0,10,8"/>
+                <Button Classes="primary nact" Command="{Binding SetHostnameCommand}"
+                        Content="设置" Margin="0,0,0,8"/>
+              </WrapPanel.Children>
+            </WrapPanel>
           </StackPanel>
         </Border>
 
-        <!-- ══════════ 时间 / 时区 / NTP ══════════ -->
+        <!-- ══════════ 时间 / 时区 ══════════ -->
         <Border Classes="card">
           <StackPanel Spacing="12">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-              <StackPanel Orientation="Horizontal" Spacing="9">
-                <Path Classes="icon c-acc" Data="{StaticResource IcClock}"/>
-                <TextBlock Classes="cardh" Text="时间与时区"/>
-                <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding NtpActive}">
-                  <TextBlock Text="NTP" FontSize="10.5" Foreground="{DynamicResource C_Acc}"/>
-                </Border>
-              </StackPanel>
-            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Path Classes="icon c-acc" Data="{StaticResource IcClock}"/>
+              <TextBlock Classes="cardh" Text="时间与时区"/>
+              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding NtpActive}">
+                <TextBlock Text="NTP 同步中" FontSize="10.5" Foreground="{DynamicResource C_Acc}"/>
+              </Border>
+              <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding !NtpActive}">
+                <TextBlock Text="手动时间" FontSize="10.5" Foreground="{DynamicResource C_Warn}"/>
+              </Border>
+            </StackPanel>
 
             <Border IsVisible="{Binding !TimedateAvailable}" Classes="card sub" Padding="12,8">
               <TextBlock Classes="t-dim" TextWrapping="Wrap"
                          Text="服务器没有 timedatectl（非 systemd 或极老系统），无法管理时间与时区。"/>
             </Border>
 
-            <Grid IsVisible="{Binding TimedateAvailable}" RowDefinitions="Auto,Auto,Auto">
-              <!-- 当前状态 -->
-              <Grid Grid.Row="0" ColumnDefinitions="76,Auto,*,Auto" ColumnSpacing="10">
+            <StackPanel IsVisible="{Binding TimedateAvailable}" Spacing="12">
+
+              <!-- 当前状态（实时轮询） -->
+              <Grid ColumnDefinitions="76,Auto,*" ColumnSpacing="10">
                 <TextBlock Classes="nlbl" Text="系统时间"/>
-                <TextBlock Grid.Column="1" Text="{Binding LocalTime}" FontSize="12.5"
+                <TextBlock Grid.Column="1" Text="{Binding LocalTime}" FontSize="13" FontWeight="SemiBold"
                            VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}"/>
-                <TextBlock Grid.Column="3" Classes="t-dim" FontSize="11.5" VerticalAlignment="Center">
-                  <Run Text="时区 "/><Run Text="{Binding Timezone}" Foreground="{DynamicResource C_Fg}"/>
+                <TextBlock Grid.Column="2" Classes="t-dim" FontSize="11.5" VerticalAlignment="Center"
+                           HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding TimezoneDisplay}">
+                  <Run Text="时区 "/><Run Text="{Binding TimezoneDisplay}" Foreground="{DynamicResource C_Fg}"/>
                   <Run Text=" · NTP "/><Run Text="{Binding NtpText}" Foreground="{DynamicResource C_Fg}"/>
                   <Run Text=" · "/><Run Text="{Binding SyncText}" Foreground="{DynamicResource C_Fg}"/>
                 </TextBlock>
               </Grid>
 
-              <!-- 修改时区 -->
-              <Border Grid.Row="1" Classes="card sub" Padding="12,10" Margin="0,12,0,0">
-                <Grid ColumnDefinitions="76,240,Auto,*,Auto" ColumnSpacing="10">
-                  <TextBlock Classes="nlbl" Text="修改时区"/>
-                  <ComboBox Grid.Column="1" ItemsSource="{Binding Timezones}"
-                            SelectedItem="{Binding SelectedTimezone}" Height="32" MinWidth="220"
-                            ToolTip.Tip="输入关键字（如 Shanghai）可快速过滤"/>
-                  <Button Grid.Column="2" Classes="primary nact" Command="{Binding ApplyTimezoneCommand}"
-                          IsEnabled="{Binding !IsBusy}" Content="应用时区"/>
-                  <Button Grid.Column="4" Classes="ghost nact" Command="{Binding ToggleNtpCommand}"
-                          IsEnabled="{Binding !IsBusy}" Content="{Binding NtpActionText}"
-                          ToolTip.Tip="开启/关闭网络时间同步（timedatectl set-ntp）"/>
-                </Grid>
+              <!-- 修改时区：中英文对照 + 筛选 -->
+              <Border Classes="card sub" Padding="12,10">
+                <StackPanel Spacing="10">
+                  <TextBlock Classes="t-dim" FontSize="12" Text="修改时区（支持中文 / 英文 / UTC 偏移筛选）"/>
+                  <WrapPanel Orientation="Horizontal">
+                    <WrapPanel.Children>
+                      <TextBox Text="{Binding TzFilter}" Watermark="筛选：如 上海 / Shanghai / +08"
+                               MinWidth="200" Height="32" Margin="0,0,8,8"
+                               ToolTip.Tip="输入关键字过滤时区列表"/>
+                      <ComboBox ItemsSource="{Binding Timezones}" Height="32" MinWidth="320" Margin="0,0,8,8"
+                                SelectedItem="{Binding SelectedTimezoneItem}"
+                                HorizontalAlignment="Left"
+                                ToolTip.Tip="下拉选择时区，显示中文/英文/UTC偏移">
+                        <ComboBox.ItemTemplate>
+                          <DataTemplate x:DataType="s:TimezoneItem">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                              <TextBlock Text="{Binding OffsetText}" Width="82" FontFamily="{StaticResource MonoFont}"
+                                         Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"/>
+                              <TextBlock Text="{Binding Chinese}" Foreground="{DynamicResource C_Fg}"
+                                         VerticalAlignment="Center"/>
+                              <TextBlock Text="{Binding Id}" Foreground="{DynamicResource C_Fg2}"
+                                         VerticalAlignment="Center"/>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                      </ComboBox>
+                      <Button Classes="primary nact" Command="{Binding ApplyTimezoneCommand}"
+                              Content="应用时区" Margin="0,0,0,8"/>
+                    </WrapPanel.Children>
+                  </WrapPanel>
+                </StackPanel>
               </Border>
 
-              <TextBlock Grid.Row="2" Classes="t-dim" FontSize="11" Margin="2,8,0,0" TextWrapping="Wrap"
-                         Text="时区与 NTP 通过 systemd 的 timedatectl 修改，立即生效并持久化。修改时区不会改变 UTC 时间本身。"/>
+              <!-- 手动设置系统时间（NTP 开启时禁用） -->
+              <Border Classes="card sub" Padding="12,10">
+                <StackPanel Spacing="10">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Classes="t-dim" FontSize="12" Text="手动设置系统时间"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ManualTimeHint}" FontSize="11"
+                               Foreground="{DynamicResource C_Warn}" VerticalAlignment="Center"
+                               IsVisible="{Binding NtpActive}"/>
+                  </Grid>
+                  <WrapPanel Orientation="Horizontal">
+                    <WrapPanel.Children>
+                      <TextBox Classes="nfield" Text="{Binding ManualTimeInput}" MinWidth="190"
+                               Watermark="2026-12-10 15:30:00" Margin="0,0,8,8"
+                               IsEnabled="{Binding !NtpActive}"/>
+                      <Button Classes="ghost nact" Command="{Binding FillLocalTimeCommand}"
+                              Content="填入本机时间" Margin="0,0,8,8" IsEnabled="{Binding !NtpActive}"
+                              ToolTip.Tip="把输入框填为本机（管理端电脑）的当前时间"/>
+                      <Button Classes="primary nact" Command="{Binding ApplyManualTimeCommand}"
+                              Content="设置" Margin="0,0,0,8" IsEnabled="{Binding CanSetManualTime}"/>
+                    </WrapPanel.Children>
+                  </WrapPanel>
+                  <TextBlock Text="{Binding ManualTimeStatus}" Classes="t-dim" FontSize="11"
+                             TextWrapping="Wrap"/>
+                  <TextBlock Classes="t-dim" FontSize="11" TextWrapping="Wrap"
+                             Text="NTP 同步开启时 timedatectl 禁止手动改时；先关闭 NTP 同步再设置。设置立即生效且持久化（硬件时钟会同步更新）。"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+
+        <!-- ══════════ NTP / SNTP ══════════ -->
+        <Border Classes="card" IsVisible="{Binding TimedateAvailable}">
+          <StackPanel Spacing="12">
+            <StackPanel Orientation="Horizontal" Spacing="9">
+              <Path Classes="icon c-acc" Data="{StaticResource IcActivity}"/>
+              <TextBlock Classes="cardh" Text="NTP / SNTP 时间同步"/>
+            </StackPanel>
+
+            <!-- 总开关 + 实时状态 -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <ToggleButton Theme="{StaticResource AntdSwitchTheme}" IsChecked="{Binding NtpActive, Mode=OneWay}"
+                              Command="{Binding ToggleNtpCommand}" IsEnabled="{Binding CanToggleNtp}"/>
+                <StackPanel>
+                  <TextBlock FontSize="12.5" Foreground="{DynamicResource C_Fg}" Text="{Binding NtpText}"/>
+                  <TextBlock Classes="t-dim" FontSize="11" Text="网络时间同步（timedatectl set-ntp）"/>
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Vertical" HorizontalAlignment="Right" Spacing="2">
+                <TextBlock Classes="t-dim" FontSize="11.5">
+                  <Run Text="同步服务 "/><Run Text="{Binding BackendText}" Foreground="{DynamicResource C_Fg}"/>
+                  <Run Text=" · 同步源 "/><Run Text="{Binding NtpSourceText}" Foreground="{DynamicResource C_Fg}"/>
+                </TextBlock>
+                <TextBlock Classes="t-dim" FontSize="11.5">
+                  <Run Text="同步状态 "/><Run Text="{Binding SyncText}" Foreground="{DynamicResource C_Fg}"/>
+                </TextBlock>
+              </StackPanel>
             </Grid>
+
+            <!-- 客户端配置 -->
+            <Border Classes="card sub" Padding="12,10">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <TextBlock Classes="t-dim" FontSize="12" Text="客户端配置——同步源服务器"/>
+                  <TextBlock Grid.Column="1" Text="{Binding ClientConfigText}" FontSize="10.5"
+                             Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" MaxWidth="380"
+                             ToolTip.Tip="{Binding ClientConfigText}"/>
+                </Grid>
+                <WrapPanel Orientation="Horizontal">
+                  <WrapPanel.Children>
+                    <TextBox Classes="nfield" Text="{Binding NtpServersInput}" MinWidth="330"
+                             Watermark="如 ntp.aliyun.com ntp.tencent.com" Margin="0,0,8,8"
+                             IsEnabled="{Binding !IsBusy}"
+                             ToolTip.Tip="域名或 IP，空格分隔，最多 6 个"/>
+                    <Button Classes="primary nact" Command="{Binding ApplyNtpServersCommand}"
+                            Content="应用" Margin="0,0,0,8" IsEnabled="{Binding CanApplyNtpServers}"
+                            ToolTip.Tip="写入 drop-in 配置并重启同步服务（不影响其他配置）"/>
+                  </WrapPanel.Children>
+                </WrapPanel>
+              </StackPanel>
+            </Border>
+
+            <!-- 服务端配置（chrony 可用时显示，否则显示安装提示） -->
+            <Border Classes="card sub" Padding="12,10" IsVisible="{Binding ServeSupported}">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Classes="t-dim" FontSize="12" Text="服务端配置——作为局域网 NTP/SNTP 服务器"/>
+                    <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding ServeEnabled}">
+                      <TextBlock Text="已开启" FontSize="10" Foreground="{DynamicResource C_Acc}"/>
+                    </Border>
+                    <Border Classes="badge" VerticalAlignment="Center" IsVisible="{Binding !ServeEnabled}">
+                      <TextBlock Text="已关闭" FontSize="10" Foreground="{DynamicResource C_Fg2}"/>
+                    </Border>
+                  </StackPanel>
+                  <TextBlock Grid.Column="1" Text="{Binding ServeStatus}" FontSize="10.5"
+                             Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" MaxWidth="380" ToolTip.Tip="{Binding ServeStatus}"/>
+                </Grid>
+                <WrapPanel Orientation="Horizontal">
+                  <WrapPanel.Children>
+                    <TextBox Classes="nfield" Text="{Binding ServeAllowInput}" MinWidth="250"
+                             Watermark="允许网段，如 192.168.1.0/24（留空=全部）" Margin="0,0,8,8"
+                             IsEnabled="{Binding !IsBusy}"
+                             ToolTip.Tip="CIDR 网段，多个用空格分隔；留空表示对所有来源开放"/>
+                    <Button Classes="primary nact" Command="{Binding ToggleServeCommand}"
+                            Content="{Binding ServeToggleText}" Margin="0,0,0,8" IsEnabled="{Binding CanToggleServe}"/>
+                  </WrapPanel.Children>
+                </WrapPanel>
+                <TextBlock Classes="t-dim" FontSize="11" TextWrapping="Wrap"
+                           Text="开启后，允许的网段内设备可通过 NTP/SNTP 协议（UDP 123）把本机作为时间服务器。基于 chrony 的 allow 指令，写入独立 drop-in 配置，卸载/升级 chrony 不受影响。"/>
+              </StackPanel>
+            </Border>
+
+            <!-- chrony 未安装提示 -->
+            <Border Classes="card sub" Padding="12,10" IsVisible="{Binding !ServeSupported}">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="t-dim" FontSize="12" Text="服务端配置不可用"/>
+                <TextBlock Text="{Binding ServeHint}" Classes="t-dim" FontSize="11" TextWrapping="Wrap"/>
+                <TextBlock Classes="t-dim" FontSize="11" TextWrapping="Wrap"
+                           Text="安装 chrony 后回到本页刷新即可开启：sudo apt install chrony（Ubuntu/Debian）或 sudo dnf install chrony（RHEL 系）。"/>
+              </StackPanel>
+            </Border>
           </StackPanel>
         </Border>
 

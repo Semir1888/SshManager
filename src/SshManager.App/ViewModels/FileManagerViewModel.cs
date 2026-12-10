@@ -85,7 +85,63 @@ public partial class FileManagerViewModel : ViewModelBase
         _transfers = transfers;
         _owner = owner;
         EditorTabs.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasEditorTabs));
+        _transfers.UploadFinished += OnUploadFinished;
         _ = InitAsync();
+    }
+
+    /// <summary>断开时解除订阅（传输服务跨会话存活，旧 VM 必须解绑）。</summary>
+    internal void Cleanup()
+    {
+        _disposed = true;
+        _transfers.UploadFinished -= OnUploadFinished;
+    }
+
+    // ------------------------------------------------------------------ 上传后自动刷新
+
+    private bool _disposed;
+    private bool _autoRefreshPending;
+    private bool _autoRefreshRunning;
+
+    /// <summary>
+    /// 上传任务结束：若受影响的目录与当前浏览目录相关（相等/父子），防抖后自动刷新列表，
+    /// 解决“上传新文件/文件夹后目录不刷新”。入队失败的任务不会触发。
+    /// </summary>
+    private void OnUploadFinished(TransferItem t)
+    {
+        if (_disposed) return;
+        var parent = UnixPath.Parent(t.RemotePath);
+        var cur = UnixPath.Normalize(_actualPath);
+        if (parent.Length == 0) return;
+        // cur 前缀：cur 为根目录时任何子路径都算受影响
+        var curPrefix = cur == "/" ? "/" : cur + "/";
+        var related = parent == cur
+                      || parent.StartsWith(curPrefix, StringComparison.Ordinal)
+                      || cur.StartsWith(parent + "/", StringComparison.Ordinal);
+        if (!related) return;
+
+        _autoRefreshPending = true;
+        if (!_autoRefreshRunning) _ = AutoRefreshLoopAsync();
+    }
+
+    /// <summary>防抖循环：连续上传只在间隙刷新；正在手动导航时跳过本轮。</summary>
+    private async Task AutoRefreshLoopAsync()
+    {
+        _autoRefreshRunning = true;
+        try
+        {
+            while (_autoRefreshPending && !_disposed)
+            {
+                _autoRefreshPending = false;
+                await Task.Delay(700);
+                if (_disposed) return;
+                if (IsLoading) { _autoRefreshPending = true; continue; }
+                await NavigateAsync(_actualPath); // 静默重列目录（选中态会重置）
+            }
+        }
+        finally
+        {
+            _autoRefreshRunning = false;
+        }
     }
 
     private async Task InitAsync()

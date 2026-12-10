@@ -91,6 +91,59 @@
           <Setter Property="Opacity" Value="0.45"/>
         </Style>
       </ControlTheme>
+      <!-- 应用风格水平滑条（音量/亮度）：绿色已填充轨道 + 圆形把手 -->
+      <ControlTheme x:Key="AppSliderTheme" TargetType="Slider">
+        <Setter Property="MinWidth" Value="120"/>
+        <Setter Property="MinHeight" Value="22"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+          <ControlTemplate>
+            <Grid Height="22" Background="Transparent">
+              <Track x:Name="PART_Track"
+                     Minimum="{TemplateBinding Minimum}" Maximum="{TemplateBinding Maximum}"
+                     Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                     Width="{TemplateBinding Width}" Height="22">
+                <Track.DecreaseButton>
+                  <RepeatButton Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate>
+                        <Border Background="Transparent">
+                          <Border Height="5" CornerRadius="2.5" VerticalAlignment="Center"
+                                  Background="{DynamicResource C_Acc}"/>
+                        </Border>
+                      </ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.DecreaseButton>
+                <Track.IncreaseButton>
+                  <RepeatButton Focusable="False">
+                    <RepeatButton.Template>
+                      <ControlTemplate>
+                        <Border Background="Transparent">
+                          <Border Height="5" CornerRadius="2.5" VerticalAlignment="Center"
+                                  Background="{DynamicResource C_Border}"/>
+                        </Border>
+                      </ControlTemplate>
+                    </RepeatButton.Template>
+                  </RepeatButton>
+                </Track.IncreaseButton>
+                <Thumb Focusable="False">
+                  <Thumb.Template>
+                    <ControlTemplate>
+                      <Border Width="16" Height="16" CornerRadius="8"
+                              Background="{DynamicResource C_Fg}" BorderThickness="3"
+                              BorderBrush="{DynamicResource C_Acc}"/>
+                    </ControlTemplate>
+                  </Thumb.Template>
+                </Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter>
+        <Style Selector="^:disabled">
+          <Setter Property="Opacity" Value="0.45"/>
+        </Style>
+      </ControlTheme>
     </ResourceDictionary>
   </Application.Resources>
 

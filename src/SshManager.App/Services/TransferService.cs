@@ -28,6 +28,12 @@ public sealed class TransferService
 
     public ObservableCollection<TransferItem> Items { get; } = new();
 
+    /// <summary>
+    /// 上传任务结束（已实际尝试传输：成功/失败/取消）时在 UI 线程触发。
+    /// 文件管理器订阅它在上传后自动刷新受影响的目录。
+    /// </summary>
+    public event Action<TransferItem>? UploadFinished;
+
     public void Bind(SshSession session)
     {
         _session = session;
@@ -379,6 +385,15 @@ public sealed class TransferService
             t.Error = ex.Message;
             t.Percent = FinalPercent(t);
             t.ProgressText = "失败";
+        }
+        finally
+        {
+            // 入队时即失败（本地路径不存在等）不会进入本方法，不会误触发刷新
+            if (t.IsUpload)
+            {
+                try { UploadFinished?.Invoke(t); }
+                catch { /* 订阅方异常不影响队列 */ }
+            }
         }
     }
 
