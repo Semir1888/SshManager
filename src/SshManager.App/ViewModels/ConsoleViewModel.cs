@@ -85,14 +85,16 @@ public partial class ConsoleViewModel : ViewModelBase
     [ObservableProperty] private string _sudoHint;
 
     /// <summary>交互终端（PTY）模式：持久 shell，cd/export 状态保留，
-    /// 支持 sudo -i、top、vim 等所有交互命令。默认关闭（单次执行模式）。</summary>
-    [ObservableProperty] private bool _isPtyMode;
+    /// 支持 sudo -i、top、vim 等所有交互命令。**默认开启**；首次切到命令台页时才建立 PTY（懒加载）。</summary>
+    [ObservableProperty] private bool _isPtyMode = true;
+
+    private bool _pageActive;
 
     /// <summary>交互终端模式的 ViewModel（模式开启时使用）。</summary>
     public TerminalViewModel Pty { get; }
 
     public string ModeHint => IsPtyMode
-        ? "交互终端模式：真实 PTY 会话，cd / sudo -i / top / vim 等所有命令可用，直接键盘输入"
+        ? "交互终端模式（默认）：真实 PTY 会话，cd / sudo -i / top / vim 等所有命令可用，直接键盘输入；可拖选文本复制（Ctrl+C / 右键）"
         : "单次执行模式：每条命令独立执行（cd 等状态不保留），适合批量执行/查看输出";
 
     public ObservableCollection<CommandRunViewModel> Runs { get; } = new();
@@ -112,8 +114,20 @@ public partial class ConsoleViewModel : ViewModelBase
     partial void OnIsPtyModeChanged(bool value)
     {
         OnPropertyChanged(nameof(ModeHint));
-        if (value) Pty.Attach();   // 开启：建立 PTY
+        if (value)
+        {
+            // 懒加载：页面可见（或即将可见）才建立 PTY，不拖慢连接
+            if (_pageActive) Pty.Attach();
+        }
         else Pty.Detach();         // 关闭：结束 PTY
+    }
+
+    /// <summary>命令台页面显示/隐藏（MainWindowViewModel 切页时调用）。
+    /// 默认交互终端模式：首次进入页面时建立 PTY。</summary>
+    internal void SetPageActive(bool active)
+    {
+        _pageActive = active;
+        if (active && IsPtyMode) Pty.Attach();
     }
 
     /// <summary>切到单次执行模式。</summary>
@@ -147,18 +161,29 @@ public partial class ConsoleViewModel : ViewModelBase
         Pty.Cleanup();
     }
 
-    /// <summary>概览页快捷命令入口（自动切回单次执行模式）。</summary>
+    /// <summary>概览页快捷命令入口：交互终端模式下直接在终端里执行（保留 shell 状态，输出实时可见）。</summary>
     internal void RunExternal(string command)
     {
-        if (IsPtyMode) IsPtyMode = false;
+        if (IsPtyMode)
+        {
+            Pty.Attach();
+            Pty.SendLine(command);
+            return;
+        }
         Input = command;
         _ = RunAsync();
     }
 
-    /// <summary>只填入不执行（Docker 页“进入终端”等场景：命令可能需要用户修改后自行执行）。</summary>
+    /// <summary>只填入不执行（Docker 页“进入终端”等场景：命令可能需要用户修改后自行执行）。
+    /// 交互终端模式下填到 shell 提示符行（不回车，可继续编辑）。</summary>
     internal void PrefillExternal(string command)
     {
-        if (IsPtyMode) IsPtyMode = false;
+        if (IsPtyMode)
+        {
+            Pty.Attach();
+            Pty.Send(command);
+            return;
+        }
         Input = command;
     }
 

@@ -82,8 +82,16 @@ public sealed class TerminalBuffer
     /// <summary>回看偏移（0 = 跟随最新输出；&gt;0 = 向上翻 N 行）。</summary>
     public int ViewShift { get; private set; }
 
+    /// <summary>shell 开启了括号粘贴模式（DECSET 2004）：粘贴时应包裹 ESC[200~/201~，
+    /// 多行粘贴不会被逐行执行。由 VtDecoder 维护。</summary>
+    public bool BracketedPaste { get; set; }
+
     /// <summary>内容/光标变化（渲染层订阅后失效重绘）。</summary>
     public event Action? Changed;
+
+    /// <summary>回滚历史顶部被裁剪（超过 MaxScrollback）：参数为被丢弃的行数。
+    /// 选中区域按“顶部锚定绝对行号”存储，需要同步下移。</summary>
+    public event Action<int>? ScrollbackTrimmed;
 
     /// <summary>窗口标题变化（OSC 0/2）。</summary>
     public event Action<string>? TitleChanged;
@@ -437,7 +445,8 @@ public sealed class TerminalBuffer
 
     // ================================================== 滚动
 
-    /// <summary>滚动区内内容上移 n 行（顶行进回滚历史——仅主屏）。</summary>
+    /// <summary>滚动区内内容上移 n 行（顶行进回滚历史——仅主屏）。
+    /// 回看中（ViewShift&gt;0）时新输出不拉走视口：ViewShift 随之增加，视口钉在同一批文本上。</summary>
     public void ScrollUp(int n)
     {
         n = Math.Clamp(n, 1, Rows);
@@ -450,7 +459,11 @@ public sealed class TerminalBuffer
                 for (var c = 0; c < Cols; c++) line[c] = g[_scrollTop, c];
                 _scrollback.AddLast(line);
                 if (_scrollback.Count > MaxScrollback)
+                {
                     _scrollback.RemoveFirst();
+                    ScrollbackTrimmed?.Invoke(1);
+                }
+                if (ViewShift > 0) ViewShift++;
             }
             for (var r = _scrollTop; r < _scrollBottom; r++)
                 CopyRow(g, r + 1, g, r);
@@ -525,7 +538,11 @@ public sealed class TerminalBuffer
                 var line = new Cell[Cols];
                 for (var c = 0; c < Cols; c++) line[c] = _main[r, c];
                 _scrollback.AddLast(line);
-                if (_scrollback.Count > MaxScrollback) _scrollback.RemoveFirst();
+                if (_scrollback.Count > MaxScrollback)
+                {
+                    _scrollback.RemoveFirst();
+                    ScrollbackTrimmed?.Invoke(1);
+                }
             }
             CopyRegion(_main, newMain, Rows - rows, rows, cols);
             CopyRegion(_alt, newAlt, Rows - rows, rows, cols);
@@ -650,6 +667,46 @@ public sealed class TerminalBuffer
             var top = HistoryLines - Rows;
             return _scrollback.Count + CursorRow - top;
         }
+    }
+
+    // ================================================== 绝对行号（选择/搜索用）
+
+    /// <summary>回滚历史行数。</summary>
+    public int ScrollbackCount => _scrollback.Count;
+
+    /// <summary>显示行（0=窗口顶）→ 绝对行号（0=回滚历史最早一行）。
+    /// 输出滚动/裁剪时同一批文本的绝对行号保持不变（仅裁剪时整体下移），
+    /// 选中区域用它锚定，流式输出不会选错位置。</summary>
+    public int ViewRowToAbs(int viewRow)
+        => HistoryLines - Rows - ViewShift + viewRow;
+
+    /// <summary>按绝对行号取一条行数据（越界返回 null）。回滚行返回原数组，
+    /// 主/备屏行返回拷贝（避免暴露内部二维数组）。</summary>
+    public Cell[]? GetAbsLine(int abs)
+    {
+        if (abs < 0 || abs >= HistoryLines) return null;
+        if (abs < _scrollback.Count)
+        {
+            var i = 0;
+            for (var node = _scrollback.First; node != null; node = node.Next, i++)
+                if (i == abs) return node.Value;
+            return null;
+        }
+        var row = abs - _scrollback.Count;
+        var g = Grid;
+        if (row < 0 || row >= Rows) return null;
+        var line = new Cell[Cols];
+        for (var c = 0; c < Cols; c++) line[c] = g[row, c];
+        return line;
+    }
+
+    /// <summary>滚动到让绝对行 absLine 尽量居中显示（搜索命中跳转）。</summary>
+    public void ScrollToAbs(int absLine)
+    {
+        var desiredTop = absLine - Rows / 2;
+        var shift = HistoryLines - Rows - desiredTop;
+        ViewShift = Math.Clamp(shift, 0, _scrollback.Count);
+        ChangedNotify();
     }
 
     // ================================================== 其他

@@ -61,7 +61,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public SystemSettingsViewModel? SystemVm { get; private set; }
     public ConsoleViewModel? ConsoleVm { get; private set; }
 
-    public const string Version = "v0.12.2";
+    public const string Version = "v0.13.0";
 
     public MainWindowViewModel(ProfileStore store, TransferService transfers)
     {
@@ -173,6 +173,8 @@ public partial class MainWindowViewModel : ViewModelBase
         if (key == "compose") _ = ComposeVm?.ActivateAsync();
         // 系统设置页：切走时停掉主机页的实时轮询，切回时恢复
         SystemVm?.SetActive(key == "system");
+        // 命令台：默认交互终端模式，首次进入页面时建立 PTY（懒加载）
+        ConsoleVm?.SetPageActive(key == "console");
     }
 
     // ---------------------------------------------------------------- 连接管理

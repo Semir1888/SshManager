@@ -297,7 +297,8 @@ public sealed class VtDecoder
                     if (set) _b.SaveCursor(); else _b.RestoreCursor();
                     break;
                 case 1049: _b.SwitchScreen(set, clearAlt: true); break;
-                // 2004 括号粘贴、1000 鼠标等：忽略
+                case 2004: _b.BracketedPaste = set; break; // 括号粘贴：粘贴时包裹 200~/201~
+                // 1000 鼠标等：忽略
             }
         }
     }

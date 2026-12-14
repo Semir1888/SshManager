@@ -1,5 +1,6 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using SshManager.App.Services.Terminal;
 using SshManager.Core.Services;
 
@@ -21,6 +22,8 @@ public partial class TerminalViewModel : ViewModelBase
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private string _title = "交互终端";
     [ObservableProperty] private string _statusText = "未连接";
+    [ObservableProperty] private bool _isSearching;
+    [ObservableProperty] private string _searchText = "";
 
     public TerminalViewModel(SshSession session)
     {
@@ -92,6 +95,24 @@ public partial class TerminalViewModel : ViewModelBase
 
     /// <summary>发送 Ctrl+C。</summary>
     public void SendBreak() => _pty?.Write("\x03");
+
+    /// <summary>
+    /// 粘贴文本到终端：shell 开启括号粘贴（DECSET 2004）时包裹标记，
+    /// 多行粘贴不会被逐行执行（bash/zsh 把它当作待编辑文本）。
+    /// </summary>
+    public void PasteText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var normalized = text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r");
+        if (Buffer.BracketedPaste)
+            _pty?.Write("\x1b[200~" + normalized + "\x1b[201~");
+        else
+            _pty?.Write(normalized);
+    }
+
+    /// <summary>打开/关闭搜索栏（Ctrl+Shift+F）。</summary>
+    [RelayCommand]
+    private void ToggleSearch() => IsSearching = !IsSearching;
 
     /// <summary>终端区域尺寸变化。</summary>
     public void Resize(int cols, int rows)

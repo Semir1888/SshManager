@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using SshManager.App.Services;
 using SshManager.App.Services.Terminal;
 using SshManager.App.ViewModels;
 
@@ -13,9 +14,11 @@ namespace SshManager.App.Views;
 
 /// <summary>
 /// 终端渲染控件：等宽字符网格绘制（256 色 + RGB + 粗体/反色）+ 键盘输入映射 +
-/// 回滚滚轮查看。配色跟随应用主题（深/浅两套）。每个字符独立锚定在自己的
+/// 回滚滚轮查看 + 文本选择/复制/搜索/字号缩放（对标 Windows Terminal）。
+/// 配色跟随应用主题（深/浅两套）。每个字符独立锚定在自己的
 /// 单元格内（字符缓存，居中绘制），与背景色块、光标三者严格同一网格，
 /// 不随行长累积偏移；光标为 Windows 控制台风格的细竖线并闪烁（失焦常亮）。
+/// 选择区域按“顶部锚定绝对行号”存储：流式输出滚动时选择始终钉在同一批文本上。
 /// </summary>
 public class TerminalControl : Control
 {
@@ -29,6 +32,9 @@ public class TerminalControl : Control
         get => GetValue(TerminalProperty);
         set => SetValue(TerminalProperty, value);
     }
+
+    /// <summary>用户按 Ctrl+Shift+F：由视图打开搜索栏（控件自身不持有搜索 UI）。</summary>
+    public event Action? SearchRequested;
 
     // ------------------------------------------------------------ 主题配色
 
@@ -98,9 +104,33 @@ public class TerminalControl : Control
     private double _cellH = 17;
     private bool _metricsReady;
 
+    // ------------------------------------------------------------ 选择状态
+
+    /// <summary>选择位置（绝对行号 + 列号；列号为排他终点语义由使用处决定）。</summary>
+    private readonly record struct SelPos(int Line, int Col);
+
+    private SelPos? _selAnchor;          // 拖选锚点（null = 无选择）
+    private SelPos _selFocus;            // 当前焦点端（拖动中跟随指针）
+    private SelPos _selStart, _selEnd;   // 常规模式归一化区间（start ≤ end，end 列排他）
+    private bool _selActive;             // 非空选择（锚点 ≠ 焦点）
+    private bool _selBox;                // Alt+拖拽列选择（块选）
+    private bool _selecting;             // 拖选进行中（指针已捕获）
+
+    // 双击/三击检测（Avalonia 自定义控件无 ClickCount，手动计数）
+    private long _lastClickMs;
+    private Point _lastClickPos;
+    private int _clickCount;
+
+    private static readonly SolidColorBrush DarkSelBrush = new(Color.FromArgb(0x59, 0x4f, 0x8f, 0xd4));
+    private static readonly SolidColorBrush LightSelBrush = new(Color.FromArgb(0x4d, 0x2f, 0x6f, 0xd8));
+    private SolidColorBrush SelBrush =>
+        Application.Current?.RequestedThemeVariant == ThemeVariant.Light ? LightSelBrush : DarkSelBrush;
+
     public TerminalControl()
     {
         _boldTypeface = new Typeface(_typeface.FontFamily, FontStyle.Normal, FontWeight.Bold);
+        _fontSize = Math.Clamp(UiSettings.Current.TerminalFontSize, 8, 28);
+        Cursor = new Cursor(StandardCursorType.Ibeam);
         _blink = new DispatcherTimer { Interval = BlinkInterval };
         _blink.Tick += (_, _) =>
         {
@@ -132,7 +162,6 @@ public class TerminalControl : Control
     {
         base.OnAttachedToVisualTree(e);
         HookBuffer();
-        PointerPressed += OnPointer;
         EffectiveViewportChanged += OnViewportChanged;
         if (Application.Current != null)
             Application.Current.PropertyChanged += OnAppPropertyChanged;
@@ -169,13 +198,17 @@ public class TerminalControl : Control
         if (buf == null) return;
         _subscribed = buf;
         buf.Changed += OnBufferChanged;
+        buf.ScrollbackTrimmed += OnScrollbackTrimmed;
         InvalidateVisual();
     }
 
     private void UnhookBuffer()
     {
         if (_subscribed != null)
+        {
             _subscribed.Changed -= OnBufferChanged;
+            _subscribed.ScrollbackTrimmed -= OnScrollbackTrimmed;
+        }
         _subscribed = null;
     }
 
@@ -196,10 +229,99 @@ public class TerminalControl : Control
             Terminal?.Resize(cols, rows);
     }
 
-    private void OnPointer(object? sender, PointerPressedEventArgs e)
+    // ------------------------------------------------------------ 鼠标（选择 / 复制 / 粘贴）
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        // 点击终端即聚焦，键盘直接输入
+        base.OnPointerPressed(e);
         Focus();
+        var vm = Terminal;
+        var buf = vm?.Buffer;
+        if (buf == null) { e.Handled = true; return; }
+        var p = e.GetCurrentPoint(this);
+        var pos = e.GetPosition(this);
+
+        if (p.Properties.IsLeftButtonPressed)
+        {
+            // 双击/三击检测：500ms 内同一位置重复点击（6px 容差）
+            var now = Environment.TickCount64;
+            _clickCount = now - _lastClickMs < 500
+                          && Math.Abs(pos.X - _lastClickPos.X) < 6
+                          && Math.Abs(pos.Y - _lastClickPos.Y) < 6
+                ? _clickCount % 3 + 1
+                : 1;
+            _lastClickMs = now;
+            _lastClickPos = pos;
+
+            var sel = PointToSelPos(pos);
+            switch (_clickCount)
+            {
+                case 2: // 双击选词
+                    SelectWordAt(sel);
+                    break;
+                case 3: // 三击选行
+                    SelectLineAt(sel);
+                    break;
+                default:
+                    if ((e.KeyModifiers & KeyModifiers.Shift) != 0 && _selAnchor != null)
+                    {
+                        // Shift+点击：扩展选择
+                        _selFocus = sel;
+                    }
+                    else
+                    {
+                        _selAnchor = sel;
+                        _selFocus = sel;
+                        _selBox = (e.KeyModifiers & KeyModifiers.Alt) != 0; // Alt+拖拽列选择
+                    }
+                    _selecting = true;
+                    e.Pointer.Capture(this);
+                    break;
+            }
+            UpdateSelActive();
+            InvalidateVisual();
+        }
+        else if (p.Properties.IsRightButtonPressed)
+        {
+            // 右键：有选择 → 复制；无选择 → 粘贴（Windows Terminal 习惯）
+            if (_selActive)
+            {
+                CopySelectionInternal();
+                ClearSelection();
+            }
+            else PasteFromClipboard();
+        }
+        else if (p.Properties.IsMiddleButtonPressed)
+        {
+            PasteFromClipboard(); // 中键粘贴（Linux 惯例）
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (!_selecting || e.Pointer.Captured != this) return;
+        var buf = Terminal?.Buffer;
+        if (buf == null) return;
+        var pos = e.GetPosition(this);
+        _selFocus = PointToSelPos(pos);
+        // 拖到上下边缘自动滚屏（每次移动事件 1 行，避免过快）
+        if (pos.Y < 0) buf.ScrollView(1);
+        else if (pos.Y > Bounds.Height) buf.ScrollView(-1);
+        UpdateSelActive();
+        InvalidateVisual();
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_selecting)
+        {
+            _selecting = false;
+            try { e.Pointer.Capture(null); } catch { }
+        }
         e.Handled = true;
     }
 
@@ -207,6 +329,15 @@ public class TerminalControl : Control
     {
         var buf = Terminal?.Buffer;
         if (buf == null) return;
+
+        // Ctrl+滚轮：字号缩放（Windows Terminal 习惯）
+        if ((e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            ZoomFont(e.Delta.Y > 0 ? 1 : -1);
+            e.Handled = true;
+            return;
+        }
+
         var dy = e.Delta.Y;
         if (buf.IsAltScreen)
         {
@@ -220,6 +351,231 @@ public class TerminalControl : Control
             buf.ScrollView((int)(dy * 3));
         }
         e.Handled = true;
+    }
+
+    /// <summary>像素坐标 → 选择位置（视图行/列 → 绝对行号；列允许到 Cols 作排他终点）。</summary>
+    private SelPos PointToSelPos(Point p)
+    {
+        var buf = Terminal!.Buffer;
+        var col = (int)Math.Floor(p.X / _cellW);
+        var row = (int)Math.Floor(p.Y / _cellH);
+        row = Math.Clamp(row, 0, buf.Rows - 1);
+        col = Math.Clamp(col, 0, buf.Cols);
+        return new SelPos(buf.ViewRowToAbs(row), col);
+    }
+
+    /// <summary>双击选词。</summary>
+    private void SelectWordAt(SelPos pos)
+    {
+        var buf = Terminal!.Buffer;
+        var line = buf.GetAbsLine(pos.Line);
+        if (line == null) return;
+        var (start, end) = TerminalText.WordRange(line, buf.Cols, pos.Col);
+        _selAnchor = new SelPos(pos.Line, start);
+        _selFocus = new SelPos(pos.Line, end);
+        _selBox = false;
+    }
+
+    /// <summary>三击选整行。</summary>
+    private void SelectLineAt(SelPos pos)
+    {
+        var buf = Terminal!.Buffer;
+        var line = buf.GetAbsLine(pos.Line);
+        if (line == null) return;
+        var len = Math.Min(line.Length, buf.Cols);
+        while (len < line.Length && line[len].Continuation) len++;
+        _selAnchor = new SelPos(pos.Line, 0);
+        _selFocus = new SelPos(pos.Line, len);
+        _selBox = false;
+    }
+
+    /// <summary>归一化选择区间并计算是否非空。</summary>
+    private void UpdateSelActive()
+    {
+        if (_selAnchor == null) { _selActive = false; return; }
+        var a = _selAnchor.Value;
+        var f = _selFocus;
+        _selActive = a.Line != f.Line || a.Col != f.Col;
+        if (!_selBox && (f.Line < a.Line || f.Line == a.Line && f.Col < a.Col))
+        {
+            _selStart = f; _selEnd = a;
+        }
+        else
+        {
+            _selStart = a; _selEnd = f;
+        }
+    }
+
+    /// <summary>回滚顶部被裁剪：选中区域同步下移，越界则清除。</summary>
+    private void OnScrollbackTrimmed(int count)
+    {
+        if (_selAnchor == null && !_selActive) return;
+        if (_selAnchor != null)
+        {
+            var line = _selAnchor.Value.Line - count;
+            _selAnchor = line < 0 ? null : _selAnchor.Value with { Line = line };
+        }
+        _selFocus = _selFocus with { Line = _selFocus.Line - count };
+        if (_selAnchor == null || _selFocus.Line < 0) { ClearSelection(); return; }
+        UpdateSelActive();
+        if (!_selActive) ClearSelection();
+        else InvalidateVisual();
+    }
+
+    // ------------------------------------------------------------ 选择公共 API
+
+    public bool HasSelection => _selActive;
+
+    /// <summary>清除选择。</summary>
+    public void ClearSelection()
+    {
+        _selAnchor = null;
+        _selActive = false;
+        _selecting = false;
+        InvalidateVisual();
+    }
+
+    /// <summary>全选（含回滚历史）。</summary>
+    public void SelectAll()
+    {
+        var buf = Terminal?.Buffer;
+        if (buf == null) return;
+        _selAnchor = new SelPos(0, 0);
+        _selFocus = new SelPos(buf.HistoryLines - 1, buf.Cols);
+        _selBox = false;
+        UpdateSelActive();
+        InvalidateVisual();
+    }
+
+    /// <summary>复制选中内容。</summary>
+    public void CopySelection()
+    {
+        if (!_selActive) return;
+        CopySelectionInternal();
+    }
+
+    /// <summary>工具栏“复制”：有选择复制选择，无选择复制全部可见文本。</summary>
+    public void CopySelectionOrAll()
+    {
+        if (_selActive) { CopySelectionInternal(); return; }
+        var buf = Terminal?.Buffer;
+        if (buf == null) return;
+        var text = TerminalText.ExtractRange(buf, 0, 0, buf.HistoryLines - 1, buf.Cols, box: false);
+        if (text.Length == 0) { Terminal!.StatusText = "终端没有可复制的文本。"; return; }
+        _ = SetClipboardAsync(text, "全部");
+    }
+
+    /// <summary>粘贴（工具栏/中键/右键入口）。</summary>
+    public void Paste() => PasteFromClipboard();
+
+    private void CopySelectionInternal()
+    {
+        var text = ExtractSelection();
+        if (text.Length == 0)
+        {
+            if (Terminal != null) Terminal.StatusText = "选择内容为空。";
+            return;
+        }
+        _ = SetClipboardAsync(text, _selBox ? "列选择" : "");
+    }
+
+    private string ExtractSelection()
+    {
+        var buf = Terminal?.Buffer;
+        if (!_selActive || buf == null) return "";
+        if (_selBox)
+        {
+            var a = _selAnchor!.Value;
+            var f = _selFocus;
+            return TerminalText.ExtractRange(buf,
+                Math.Min(a.Line, f.Line), Math.Min(a.Col, f.Col),
+                Math.Max(a.Line, f.Line), Math.Max(a.Col, f.Col), box: true);
+        }
+        return TerminalText.ExtractRange(buf, _selStart.Line, _selStart.Col,
+            _selEnd.Line, _selEnd.Col, box: false);
+    }
+
+    private async Task SetClipboardAsync(string text, string kind)
+    {
+        try
+        {
+            var clip = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clip == null) return;
+#pragma warning disable CS0618
+            await clip.SetTextAsync(text);
+#pragma warning restore CS0618
+            if (Terminal != null)
+                Terminal.StatusText = $"已复制 {text.Length} 字符" +
+                    (kind.Length > 0 ? $"（{kind}）。" : "。");
+        }
+        catch
+        {
+            if (Terminal != null) Terminal.StatusText = "复制失败：剪贴板不可用。";
+        }
+    }
+
+    // ------------------------------------------------------------ 搜索
+
+    /// <summary>
+    /// 在回滚历史 + 当前屏中查找（不区分大小写）。命中则选中并滚动到该行，
+    /// 从当前选择之后（或之前）继续；环绕一周后仍未命中返回 false。
+    /// </summary>
+    public bool FindNext(string text, bool backward)
+    {
+        var buf = Terminal?.Buffer;
+        if (buf == null || string.IsNullOrEmpty(text)) return false;
+
+        var h = buf.HistoryLines;
+        // 起点：从当前选择的前一行/后一行继续；无选择时从视口顶（向前找则视口底）
+        var start = _selActive
+            ? (backward ? _selStart.Line - 1 : _selEnd.Line + 1)
+            : (backward ? buf.ViewRowToAbs(buf.Rows - 1) : buf.ViewRowToAbs(0));
+
+        for (var k = 0; k < h; k++)
+        {
+            var l = backward ? start - k : start + k;
+            if (l < 0 || l >= h) l = ((l % h) + h) % h; // 环绕
+
+            var line = buf.GetAbsLine(l);
+            if (line == null) continue;
+            var (s, cols) = TerminalText.BuildLine(line, buf.Cols);
+            if (s.Length == 0 || cols.Length == 0) continue;
+            var idx = backward
+                ? s.LastIndexOf(text, StringComparison.OrdinalIgnoreCase)
+                : s.IndexOf(text, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0 || idx >= cols.Length) continue;
+
+            var colStart = cols[idx];
+            var colEnd = cols[Math.Min(idx + text.Length - 1, cols.Length - 1)] + 1;
+            // 末端落在双宽字符的续格上 → 连同续格一起选中
+            if (colEnd < line.Length && line[colEnd].Continuation) colEnd++;
+
+            _selAnchor = new SelPos(l, colStart);
+            _selFocus = new SelPos(l, colEnd);
+            _selBox = false;
+            UpdateSelActive();
+            buf.ScrollToAbs(l);
+            InvalidateVisual();
+            return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------ 字号
+
+    /// <summary>字号缩放：+1 放大 / -1 缩小 / 0 重置（Ctrl+滚轮、Ctrl+±/0；持久化到 ui.json）。</summary>
+    private void ZoomFont(int direction)
+    {
+        var size = Math.Clamp(direction == 0 ? 13.0 : _fontSize + direction, 8.0, 28.0);
+        if (Math.Abs(size - _fontSize) < 0.01) return;
+        _fontSize = size;
+        UiSettings.Current.TerminalFontSize = (int)Math.Round(size);
+        try { UiSettings.Current.Save(); } catch { }
+        _metricsReady = false;
+        _charCache.Clear();
+        InvalidateVisual();
+        if (Terminal != null)
+            Terminal.StatusText = $"终端字号 {(int)Math.Round(size)}pt（Ctrl+滚轮或 Ctrl+加减号调节，Ctrl+0 重置）";
     }
 
     // ------------------------------------------------------------ 渲染
@@ -243,10 +599,18 @@ public class TerminalControl : Control
         var rows = Math.Min(buf.Rows, (int)(size.Height / _cellH));
         var cols = Math.Min(buf.Cols, (int)(size.Width / _cellW));
 
+        // 选择有效性（清屏/回滚全部丢弃后越界 → 清除）
+        if (_selActive && (_selStart.Line < 0 || _selEnd.Line >= buf.HistoryLines))
+        {
+            _selActive = false;
+            _selAnchor = null;
+        }
+
         for (var r = 0; r < rows; r++)
         {
             var line = buf.GetViewLine(r);
             DrawRowBackgrounds(ctx, line, r, cols);
+            DrawSelectionOverlay(ctx, buf, r, cols);
             DrawRowCharacters(ctx, line, r, cols);
         }
 
@@ -268,6 +632,34 @@ public class TerminalControl : Control
                     new Rect(cursorCol * _cellW + 0.5, vr * _cellH + 1.5, 2, _cellH - 3));
             }
         }
+    }
+
+    /// <summary>选择高亮（覆盖在背景色块之上、字符之下）：半透明叠加。</summary>
+    private void DrawSelectionOverlay(DrawingContext ctx, TerminalBuffer buf, int r, int cols)
+    {
+        if (!_selActive || _selAnchor == null) return;
+        var abs = buf.ViewRowToAbs(r);
+        int c0, c1;
+        if (_selBox)
+        {
+            var a = _selAnchor.Value;
+            var f = _selFocus;
+            var r0 = Math.Min(a.Line, f.Line);
+            var r1 = Math.Max(a.Line, f.Line);
+            if (abs < r0 || abs > r1) return;
+            c0 = Math.Min(a.Col, f.Col);
+            c1 = Math.Max(a.Col, f.Col);
+        }
+        else
+        {
+            if (abs < _selStart.Line || abs > _selEnd.Line) return;
+            c0 = abs == _selStart.Line ? _selStart.Col : 0;
+            c1 = abs == _selEnd.Line ? _selEnd.Col : cols;
+        }
+        c0 = Math.Clamp(c0, 0, cols);
+        c1 = Math.Clamp(c1, 0, cols);
+        if (c1 <= c0) return;
+        ctx.FillRectangle(SelBrush, new Rect(c0 * _cellW, r * _cellH, (c1 - c0) * _cellW, _cellH));
     }
 
     /// <summary>一行的背景色块：连续同底色合并为矩形（与字符同网格）。</summary>
@@ -428,18 +820,112 @@ public class TerminalControl : Control
         var vm = Terminal;
         if (vm == null) return;
         var mods = e.KeyModifiers;
+        var ctrl = (mods & KeyModifiers.Control) != 0;
+        var shift = (mods & KeyModifiers.Shift) != 0;
 
-        // Ctrl+V / Shift+Insert 粘贴
-        if ((mods & KeyModifiers.Control) != 0 && e.Key == Key.V
-            || (mods & KeyModifiers.Shift) != 0 && e.Key == Key.Insert)
+        // ---- 选中态快捷键（先于普通映射；对标 Windows Terminal）
+        // 回车：有选择 → 复制并清除选择，不发送回车
+        if (e.Key == Key.Enter && !ctrl && !shift && _selActive)
         {
-            PasteFromClipboard(vm);
+            CopySelectionInternal();
+            ClearSelection();
+            e.Handled = true;
+            return;
+        }
+        // Esc：仅清除选择
+        if (e.Key == Key.Escape && _selActive)
+        {
+            ClearSelection();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+C：有选择 → 复制；无选择 → 发送 ^C（落入下方 Ctrl+字母映射）
+        if (ctrl && !shift && e.Key == Key.C && _selActive)
+        {
+            CopySelectionInternal();
+            ClearSelection();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+Shift+C：强制复制
+        if (ctrl && shift && e.Key == Key.C)
+        {
+            if (_selActive) CopySelectionInternal();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+Insert：复制；Shift+Insert：粘贴
+        if (ctrl && !shift && e.Key == Key.Insert)
+        {
+            if (_selActive) CopySelectionInternal();
+            e.Handled = true;
+            return;
+        }
+        if (!ctrl && shift && e.Key == Key.Insert)
+        {
+            PasteFromClipboard();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+V 粘贴（括号粘贴感知，见 TerminalViewModel.PasteText）
+        if (ctrl && !shift && e.Key == Key.V)
+        {
+            PasteFromClipboard();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+Shift+F 搜索
+        if (ctrl && shift && e.Key == Key.F)
+        {
+            SearchRequested?.Invoke();
+            e.Handled = true;
+            return;
+        }
+        // Ctrl+Shift+A 全选
+        if (ctrl && shift && e.Key == Key.A)
+        {
+            SelectAll();
+            e.Handled = true;
+            return;
+        }
+        // 字号：Ctrl+= / Ctrl+- / Ctrl+0（Windows Terminal 习惯，取代发送 ^_ / ^^）
+        if (ctrl && !shift && e.Key is Key.OemPlus or Key.Add)
+        {
+            ZoomFont(1);
+            e.Handled = true;
+            return;
+        }
+        if (ctrl && !shift && e.Key is Key.OemMinus or Key.Subtract)
+        {
+            ZoomFont(-1);
+            e.Handled = true;
+            return;
+        }
+        if (ctrl && !shift && (e.Key == Key.D0 || e.Key == Key.NumPad0))
+        {
+            ZoomFont(0);
+            e.Handled = true;
+            return;
+        }
+        // Shift+Home/End：跳到回滚顶/底
+        if (shift && !ctrl && e.Key == Key.Home)
+        {
+            vm.Buffer.ScrollView(int.MaxValue);
+            e.Handled = true;
+            return;
+        }
+        if (shift && !ctrl && e.Key == Key.End)
+        {
+            vm.Buffer.ScrollView(int.MinValue);
             e.Handled = true;
             return;
         }
 
+        // 其余任何按键：清除选择（Windows Terminal 行为：输入即取消选中）
+        if (_selActive) ClearSelection();
+
         // Ctrl+字母 → 控制字符
-        if ((mods & KeyModifiers.Control) != 0 && mods == KeyModifiers.Control
+        if (ctrl && mods == KeyModifiers.Control
             && e.Key is >= Key.A and <= Key.Z)
         {
             vm.Send(((char)(e.Key - Key.A + 1)).ToString());
@@ -447,14 +933,14 @@ public class TerminalControl : Control
             return;
         }
         // Ctrl+Shift+字母（部分终端习惯发送 Ctrl 字符，bash 的 Ctrl+C 常被系统拦截）
-        if ((mods & KeyModifiers.Control) != 0 && (mods & KeyModifiers.Shift) != 0
+        if (ctrl && shift
             && e.Key is >= Key.A and <= Key.Z)
         {
             vm.Send(((char)(e.Key - Key.A + 1)).ToString());
             e.Handled = true;
             return;
         }
-        if ((mods & KeyModifiers.Control) != 0 && mods == KeyModifiers.Control)
+        if (ctrl && mods == KeyModifiers.Control)
         {
             switch (e.Key)
             {
@@ -462,10 +948,6 @@ public class TerminalControl : Control
                     vm.Send("\x1b"); e.Handled = true; return;
                 case Key.OemCloseBrackets: // Ctrl+]
                     vm.Send("\x1d"); e.Handled = true; return;
-                case Key.OemMinus: // Ctrl+- → ^_
-                    vm.Send("\x1f"); e.Handled = true; return;
-                case Key.OemPlus:
-                    vm.Send("\x1e"); e.Handled = true; return;
                 case Key.OemBackslash:
                     vm.Send("\x1c"); e.Handled = true; return;
                 case Key.Space:
@@ -536,12 +1018,15 @@ public class TerminalControl : Control
     {
         var vm = Terminal;
         if (vm == null || string.IsNullOrEmpty(e.Text)) return;
+        if (_selActive) ClearSelection();
         vm.Send(e.Text);
         e.Handled = true;
     }
 
-    private async void PasteFromClipboard(TerminalViewModel vm)
+    private async void PasteFromClipboard()
     {
+        var vm = Terminal;
+        if (vm == null) return;
         try
         {
             var clip = TopLevel.GetTopLevel(this)?.Clipboard;
@@ -550,7 +1035,7 @@ public class TerminalControl : Control
             var text = await clip.GetTextAsync();
 #pragma warning restore CS0618
             if (!string.IsNullOrEmpty(text))
-                vm.Send(text.Replace("\r\n", "\n").Replace("\n", "\r"));
+                vm.PasteText(text); // 括号粘贴感知：多行不会被逐行执行
         }
         catch { /* 剪贴板不可用时忽略 */ }
     }

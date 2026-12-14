@@ -10,9 +10,14 @@ public sealed class UiSettings
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
+    /// <summary>最近一次 Load 的实例（供终端字号等局部偏好直接读写；与 MainWindowViewModel 持有的是同一对象）。</summary>
+    public static UiSettings Current { get; private set; } = new();
+
     public bool SidebarCollapsed { get; set; }
     public bool DarkTheme { get; set; } = true;
     public int TransfersDrawerHeight { get; set; } = 240;
+    /// <summary>终端字号（Ctrl+滚轮 / Ctrl+±0 调节，重启保持）。</summary>
+    public int TerminalFontSize { get; set; } = 13;
 
     private static string Dir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SshManager");
@@ -26,11 +31,11 @@ public sealed class UiSettings
             if (File.Exists(FilePath))
             {
                 var s = JsonSerializer.Deserialize<UiSettings>(File.ReadAllText(FilePath));
-                if (s != null) return s;
+                if (s != null) return Current = s;
             }
         }
         catch { /* 损坏则使用默认值 */ }
-        return new UiSettings();
+        return Current = new UiSettings();
     }
 
     public void Save()
