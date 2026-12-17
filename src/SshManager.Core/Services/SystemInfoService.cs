@@ -33,13 +33,23 @@ public partial class SystemInfoService(SshSession session)
             "LC_ALL=C df -B1 --output=size,used,pcent / 2>/dev/null | tail -n1",
             "echo @M@CPUUSE",
             "LC_ALL=C top -bn1 | sed -n '3p' | grep -oE '[0-9.]+[[:space:]]*id' | head -n1",
+            "echo @M@EPOCH",
+            "date +%s",
+            "echo @M@STZ",
+            "(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null) | head -n1",
             "echo @M@END",
         });
 
         var res = await session.RunAsync(cmd, TimeSpan.FromSeconds(25), ct).ConfigureAwait(false);
+        return ParseSnapshot(res.Output);
+    }
+
+    /// <summary>把 @M@ 分节输出解析为快照（独立出来便于用真实 shell 输出做校验）。</summary>
+    public static SystemSnapshot ParseSnapshot(string output)
+    {
         var snap = new SystemSnapshot();
         var section = "";
-        foreach (var raw in res.Output.Split('\n'))
+        foreach (var raw in output.Split('\n'))
         {
             var line = raw.TrimEnd('\r').Trim();
             if (line.StartsWith("@M@"))
@@ -73,14 +83,41 @@ public partial class SystemInfoService(SshSession session)
                     if (match.Success && TryD(match.Groups[1].Value, out var idle))
                         snap.CpuUsagePercent = Math.Clamp(100.0 - idle, 0, 100);
                     break;
+                case "EPOCH":
+                    if (snap.ServerEpochSeconds == 0 && long.TryParse(line, NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch))
+                        snap.ServerEpochSeconds = epoch;
+                    break;
+                case "STZ":
+                    if (snap.ServerTimezone.Length == 0) snap.ServerTimezone = line;
+                    break;
             }
         }
         snap.RetrievedAtUtc = DateTime.UtcNow;
         return snap;
     }
 
+    /// <summary>把 GetServerClockAsync 的输出（epoch --- tz）解析为时钟校准值。</summary>
+    public static (long EpochSeconds, string Timezone) ParseServerClock(string output)
+    {
+        var parts = output.Split("---", 2);
+        long.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var epoch);
+        return (epoch, parts.Length > 1 ? parts[1].Trim() : "");
+    }
+
     private static bool TryD(string s, out double v) =>
         double.TryParse(s.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out v) && !double.IsNaN(v);
+
+    /// <summary>
+    /// 轻量服务器时钟校准：只取当前 Unix 秒与时区（一条命令，供概览页秒级走表定期校准，
+    /// 避免每次都跑完整快照）。
+    /// </summary>
+    public async Task<(long EpochSeconds, string Timezone)> GetServerClockAsync(CancellationToken ct = default)
+    {
+        const string cmd = "date +%s; echo ---; " +
+                           "(timedatectl show -p Timezone --value 2>/dev/null || cat /etc/timezone 2>/dev/null) | head -n1";
+        var r = await session.RunAsync(cmd, TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+        return ParseServerClock(r.Output);
+    }
 
     [GeneratedRegex(@"^([0-9.]+)\s*id")]
     private static partial Regex CpuIdleRegex();

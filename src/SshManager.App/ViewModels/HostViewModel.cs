@@ -70,8 +70,19 @@ public partial class HostViewModel : ViewModelBase
 
     // ------------------------------------------------------------------ NTP 客户端配置
 
-    [ObservableProperty] private string _ntpServersInput = "";
+    /// <summary>同步源服务器数量上限（与 Apply 校验一致）。</summary>
+    private const int MaxNtpServers = 6;
+
+    /// <summary>待应用的同步源服务器列表（点“应用”后才写入服务器配置）。</summary>
+    public ObservableCollection<NtpServerItemViewModel> NtpServers { get; } = new();
+
+    [ObservableProperty] private string _newNtpServerInput = "";
     [ObservableProperty] private string _clientConfigText = "";
+    [ObservableProperty] private string _serverListHint = "";
+
+    public bool HasNtpServers => NtpServers.Count > 0;
+    public bool HasServerListHint => ServerListHint.Length > 0;
+    public bool CanAddNtpServer => !IsBusy;
 
     // ------------------------------------------------------------------ NTP 服务端（chrony allow）
 
@@ -103,6 +114,13 @@ public partial class HostViewModel : ViewModelBase
     public bool CanToggleServe => ServeSupported && !IsBusy;
     public bool CanApplyTimezone => TimedateAvailable && !IsBusy && SelectedTimezoneItem != null;
 
+    /// <summary>设置列表操作提示并联动可见性。</summary>
+    private void SetServerListHint(string text)
+    {
+        ServerListHint = text;
+        OnPropertyChanged(nameof(HasServerListHint));
+    }
+
     public string ServeToggleText => ServeEnabled ? "关闭服务端" : "开启服务端";
 
     partial void OnNtpActiveChanged(bool value)
@@ -121,6 +139,7 @@ public partial class HostViewModel : ViewModelBase
         OnPropertyChanged(nameof(CanApplyNtpServers));
         OnPropertyChanged(nameof(CanToggleServe));
         OnPropertyChanged(nameof(CanApplyTimezone));
+        OnPropertyChanged(nameof(CanAddNtpServer));
     }
 
     partial void OnSelectedTimezoneItemChanged(TimezoneItem? value)
@@ -341,7 +360,11 @@ public partial class HostViewModel : ViewModelBase
         try
         {
             var (client, serve) = await _ntp.GetConfigAsync(_backend, _backend == NtpBackend.Chrony);
-            NtpServersInput = string.Join(' ', client.Servers);
+            NtpServers.Clear();
+            foreach (var s in client.Servers)
+                NtpServers.Add(new NtpServerItemViewModel(s, this));
+            OnPropertyChanged(nameof(HasNtpServers));
+            SetServerListHint("");
             ClientConfigText = client.Servers.Count > 0
                 ? $"当前源：{string.Join("、", client.Servers)}（{client.SourceText}）"
                 : $"当前未自定义同步源（{client.SourceText}）";
@@ -513,14 +536,14 @@ public partial class HostViewModel : ViewModelBase
     [RelayCommand]
     private async Task ApplyNtpServersAsync()
     {
-        var servers = NtpService.ParseHostList(NtpServersInput);
+        var servers = NtpServers.Select(i => i.Host).ToList();
         var backendName = _backend == NtpBackend.Chrony ? "chrony" : "systemd-timesyncd";
         var msg = servers.Count > 0
             ? $"把同步源设置为：{string.Join("、", servers)}？\n（经 {backendName} 生效，会重启对应服务）"
             : "清空同步源将删除本工具写入的配置，恢复发行版默认 NTP 源。\n继续？";
-        if (servers.Count > 6)
+        if (servers.Count > MaxNtpServers)
         {
-            TimeStatus = "NTP 服务器最多 6 个。";
+            TimeStatus = $"NTP 服务器最多 {MaxNtpServers} 个。";
             return;
         }
         if (!await Dialogs.ConfirmAsync(servers.Count > 0 ? "应用 NTP 客户端配置" : "恢复默认 NTP 源",
@@ -548,6 +571,60 @@ public partial class HostViewModel : ViewModelBase
         {
             IsBusy = false;
         }
+    }
+
+    // ------------------------------------------------------------------ 同步源列表增删
+
+    /// <summary>
+    /// 添加服务器：参数为空 = 取输入框内容（支持空格/逗号分隔批量添加）；
+    /// 快捷预设按钮直接传域名。只改本地列表，点“应用”后才写入配置。
+    /// </summary>
+    [RelayCommand]
+    private void AddNtpServer(string? candidate)
+    {
+        var fromInput = string.IsNullOrWhiteSpace(candidate);
+        var text = (fromInput ? NewNtpServerInput : candidate) ?? "";
+        var hosts = NtpService.ParseHostList(text);
+        if (hosts.Count == 0)
+        {
+            SetServerListHint(text.Trim().Length == 0 ? "" : "未输入有效的服务器（应为域名或 IP）。");
+            if (fromInput) NewNtpServerInput = "";
+            return;
+        }
+
+        var added = 0;
+        var dup = 0;
+        var limitHit = false;
+        foreach (var host in hosts)
+        {
+            if (NtpServers.Any(s => s.Host.Equals(host, StringComparison.OrdinalIgnoreCase)))
+            {
+                dup++;
+                continue;
+            }
+            if (NtpServers.Count >= MaxNtpServers)
+            {
+                limitHit = true;
+                break;
+            }
+            NtpServers.Add(new NtpServerItemViewModel(host, this));
+            added++;
+        }
+
+        if (limitHit) SetServerListHint($"最多配置 {MaxNtpServers} 个同步源服务器。");
+        else if (added > 0) SetServerListHint("");
+        else if (dup > 0) SetServerListHint("该服务器已在列表中。");
+
+        OnPropertyChanged(nameof(HasNtpServers));
+        if (fromInput) NewNtpServerInput = "";
+    }
+
+    /// <summary>从待应用列表移除一台服务器（点“应用”后才生效到服务器）。</summary>
+    internal void RemoveNtpServerItem(NtpServerItemViewModel item)
+    {
+        NtpServers.Remove(item);
+        SetServerListHint("");
+        OnPropertyChanged(nameof(HasNtpServers));
     }
 
     // ------------------------------------------------------------------ NTP 服务端

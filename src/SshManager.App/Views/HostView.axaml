@@ -210,27 +210,77 @@
               </StackPanel>
             </Grid>
 
-            <!-- 客户端配置 -->
+            <!-- 客户端配置（多服务器列表） -->
             <Border Classes="card sub" Padding="12,10">
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                  <TextBlock Classes="t-dim" FontSize="12" Text="客户端配置——同步源服务器"/>
+                  <TextBlock Classes="t-dim" FontSize="12" Text="客户端配置——同步源服务器（可配置多个，最多 6 个）"/>
                   <TextBlock Grid.Column="1" Text="{Binding ClientConfigText}" FontSize="10.5"
                              Foreground="{DynamicResource C_Fg3}" VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis" MaxWidth="380"
                              ToolTip.Tip="{Binding ClientConfigText}"/>
                 </Grid>
+
+                <!-- 当前同步源列表 -->
+                <ItemsControl ItemsSource="{Binding NtpServers}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:NtpServerItemViewModel">
+                      <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,0,6">
+                        <Border Classes="badge" Padding="9,3" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Host}" FontFamily="{StaticResource MonoFont}"
+                                     FontSize="12" Foreground="{DynamicResource C_Fg}"/>
+                        </Border>
+                        <Button Classes="ghost" Height="26" Width="26" Padding="0" VerticalAlignment="Center"
+                                Command="{Binding RemoveCommand}"
+                                ToolTip.Tip="从列表移除（点“应用”后生效）">
+                          <Path Classes="icon c-dim" Data="{StaticResource IcX}" Width="12" Height="12"/>
+                        </Button>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="t-dim" FontSize="11" IsVisible="{Binding !HasNtpServers}"
+                           Text="尚未配置同步源——列表为空时点“应用”将恢复发行版默认 NTP 源。"/>
+
+                <!-- 添加 / 应用 -->
                 <WrapPanel Orientation="Horizontal">
                   <WrapPanel.Children>
-                    <TextBox Classes="nfield" Text="{Binding NtpServersInput}" MinWidth="330"
-                             Watermark="如 ntp.aliyun.com ntp.tencent.com" Margin="0,0,8,8"
-                             IsEnabled="{Binding !IsBusy}"
-                             ToolTip.Tip="域名或 IP，空格分隔，最多 6 个"/>
+                    <TextBox x:Name="NewServerBox" Classes="nfield" Text="{Binding NewNtpServerInput}" MinWidth="250"
+                             Watermark="域名或 IP，如 ntp.aliyun.com（空格分隔可批量）" Margin="0,0,8,8"
+                             KeyDown="NewServerBox_KeyDown"
+                             ToolTip.Tip="输入域名或 IP，回车或点“添加”加入列表"/>
+                    <Button Classes="ghost nact" Command="{Binding AddNtpServerCommand}"
+                            Content="添加" Margin="0,0,8,8" IsEnabled="{Binding CanAddNtpServer}"
+                            ToolTip.Tip="加入待应用列表（点“应用”后才写入服务器配置）"/>
                     <Button Classes="primary nact" Command="{Binding ApplyNtpServersCommand}"
                             Content="应用" Margin="0,0,0,8" IsEnabled="{Binding CanApplyNtpServers}"
                             ToolTip.Tip="写入 drop-in 配置并重启同步服务（不影响其他配置）"/>
                   </WrapPanel.Children>
                 </WrapPanel>
+
+                <!-- 常用源一键添加 -->
+                <WrapPanel Orientation="Horizontal">
+                  <WrapPanel.Children>
+                  <TextBlock Classes="t-dim" FontSize="11" Text="常用源：" VerticalAlignment="Center" Margin="0,0,4,6"/>
+                  <Button Classes="ghost" Height="26" Padding="10,2" FontSize="11" Margin="0,0,6,6"
+                          Command="{Binding AddNtpServerCommand}" CommandParameter="ntp.aliyun.com"
+                          Content="阿里云" ToolTip.Tip="ntp.aliyun.com"/>
+                  <Button Classes="ghost" Height="26" Padding="10,2" FontSize="11" Margin="0,0,6,6"
+                          Command="{Binding AddNtpServerCommand}" CommandParameter="ntp.tencent.com"
+                          Content="腾讯云" ToolTip.Tip="ntp.tencent.com"/>
+                  <Button Classes="ghost" Height="26" Padding="10,2" FontSize="11" Margin="0,0,6,6"
+                          Command="{Binding AddNtpServerCommand}" CommandParameter="ntp.ntsc.ac.cn"
+                          Content="国家授时中心" ToolTip.Tip="ntp.ntsc.ac.cn（中科院国家授时中心）"/>
+                  <Button Classes="ghost" Height="26" Padding="10,2" FontSize="11" Margin="0,0,6,6"
+                          Command="{Binding AddNtpServerCommand}" CommandParameter="cn.pool.ntp.org"
+                          Content="中国 NTP 池" ToolTip.Tip="cn.pool.ntp.org（NTP POOL 项目中国区）"/>
+                  <Button Classes="ghost" Height="26" Padding="10,2" FontSize="11" Margin="0,0,0,6"
+                          Command="{Binding AddNtpServerCommand}" CommandParameter="pool.ntp.org"
+                          Content="全球 NTP 池" ToolTip.Tip="pool.ntp.org（NTP POOL 项目全球区）"/>
+                  </WrapPanel.Children>
+                </WrapPanel>
+                <TextBlock Text="{Binding ServerListHint}" FontSize="11" Foreground="{DynamicResource C_Warn}"
+                           IsVisible="{Binding HasServerListHint}" TextWrapping="Wrap"/>
               </StackPanel>
             </Border>
 

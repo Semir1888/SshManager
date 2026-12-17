@@ -43,7 +43,19 @@ public sealed class TimezoneItem
 /// </summary>
 public static class TimezoneNames
 {
-    /// <summary>构建展示列表：中文名 + 客户端计算的当前偏移，按偏移再按名称排序。</summary>
+    /// <summary>置顶的中国常用时区（按此顺序排在列表最前面，Asia/Shanghai 第一）。</summary>
+    private static readonly string[] ChinaPriorityIds =
+    {
+        "Asia/Shanghai", "Asia/Urumqi", "Asia/Hong_Kong", "Asia/Macau", "Asia/Taipei",
+    };
+
+    private static readonly Dictionary<string, int> ChinaPriorityRank =
+        ChinaPriorityIds.Select((id, i) => (id, i)).ToDictionary(t => t.id, t => t.i);
+
+    /// <summary>
+    /// 构建展示列表：中文名 + 客户端计算的当前偏移。
+    /// 中国常用时区（上海/乌鲁木齐/香港/澳门/台北）固定置顶，其余按偏移再按名称排序。
+    /// </summary>
     public static List<TimezoneItem> BuildItems(IEnumerable<string> ids)
     {
         var now = DateTimeOffset.UtcNow;
@@ -68,7 +80,8 @@ public static class TimezoneNames
             list.Add(new TimezoneItem(id, zh, offset, minutes));
         }
         return list
-            .OrderBy(i => i.OffsetMinutes)
+            .OrderBy(i => ChinaPriorityRank.TryGetValue(i.Id, out var rank) ? rank : int.MaxValue)
+            .ThenBy(i => i.OffsetMinutes)
             .ThenBy(i => i.Id, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
